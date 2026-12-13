@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Yanlış Defterim</string>
+    <style name="Theme.YanlisDefterim" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FBF8F1</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+</resources>
