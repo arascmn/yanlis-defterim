@@ -1,0 +1,337 @@
+package tr.yanlisdefterim
+
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private data class EditorRecord(val loaded: Boolean, val question: Question?)
+
+@Composable
+fun EditorScreen(
+    id: Long?,
+    entries: List<Question>,
+    notebook: Notebook,
+    onClose: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    val record by produceState(EditorRecord(id == null, null), id) {
+        if (id != null) value = EditorRecord(true, notebook.find(id))
+    }
+    if (!record.loaded) {
+        LoadingPage()
+        return
+    }
+    if (id != null && record.question == null) {
+        Box(Modifier.padding(20.dp)) {
+            EmptyPanel("Soru bulunamadı", "Bu kayıt defterde artık yok.") {
+                Button(onClick = onClose) { Text("Geri dön") }
+            }
+        }
+        return
+    }
+    QuestionEditor(record.question, entries, notebook, onClose, onSaved)
+}
+
+@Composable
+private fun QuestionEditor(
+    existing: Question?,
+    entries: List<Question>,
+    notebook: Notebook,
+    onClose: () -> Unit,
+    onSaved: () -> Unit,
+) {
+    var subject by rememberSaveable { mutableStateOf(existing?.subject.orEmpty()) }
+    var topic by rememberSaveable { mutableStateOf(existing?.topic.orEmpty()) }
+    var prompt by rememberSaveable { mutableStateOf(existing?.prompt.orEmpty()) }
+    var correctAnswer by rememberSaveable { mutableStateOf(existing?.correctAnswer.orEmpty()) }
+    var originalAnswer by rememberSaveable { mutableStateOf(existing?.originalAnswer.orEmpty()) }
+    var source by rememberSaveable { mutableStateOf(existing?.source.orEmpty()) }
+    var reason by rememberSaveable { mutableStateOf(existing?.reason.orEmpty()) }
+    var keepPhoto by rememberSaveable { mutableStateOf(existing?.photoName != null) }
+    var stagedPhoto by rememberSaveable { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var showSubjects by remember { mutableStateOf(false) }
+    var attempted by rememberSaveable { mutableStateOf(false) }
+    var actionError by rememberSaveable { mutableStateOf<String?>(null) }
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var showNotes by rememberSaveable {
+        mutableStateOf(listOf(originalAnswer, source, reason).any(String::isNotBlank))
+    }
+    val scope = rememberCoroutineScope()
+    val photo = stagedPhoto?.let(notebook.photos::staged)
+        ?: existing?.photoName?.takeIf { keepPhoto }?.let(notebook.photos::saved)
+    val draft = Draft(subject, topic, prompt, correctAnswer, originalAnswer, source, reason, keepPhoto, stagedPhoto)
+    val needsPrompt = prompt.isBlank() && photo?.isFile != true
+    val dirty = subject != existing?.subject.orEmpty() || topic != existing?.topic.orEmpty() ||
+        prompt != existing?.prompt.orEmpty() || correctAnswer != existing?.correctAnswer.orEmpty() ||
+        originalAnswer != existing?.originalAnswer.orEmpty() || source != existing?.source.orEmpty() ||
+        reason != existing?.reason.orEmpty() || keepPhoto != (existing?.photoName != null) ||
+        stagedPhoto != null
+
+    fun discardAndClose() {
+        stagedPhoto?.let(notebook.photos::discard)
+        onClose()
+    }
+
+    BackHandler {
+        if (!busy) {
+            if (dirty) confirmDiscard = true else discardAndClose()
+        }
+    }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) {
+            busy = true
+            actionError = null
+            scope.launch {
+                try {
+                    val imported = notebook.photos.import(uri)
+                    stagedPhoto?.let { old -> withContext(Dispatchers.IO) { notebook.photos.discard(old) } }
+                    stagedPhoto = imported
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    actionError = "Fotoğraf alınamadı. Açılabilen, 30 MB’tan küçük bir görsel seç."
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
+
+    val suggestions = remember(entries, subject, topic) {
+        entries.asSequence()
+            .filter { it.subject == subject }
+            .map(Question::topic)
+            .filter { it.isNotBlank() && searchKey(it) != searchKey(topic) && searchKey(topic) in searchKey(it) }
+            .distinctBy(::searchKey)
+            .take(5)
+            .toList()
+    }
+
+    Column(Modifier.fillMaxSize().imePadding()) {
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text("Ders ve konu", style = MaterialTheme.typography.titleMedium)
+            Box {
+                OutlinedButton(
+                    onClick = { showSubjects = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(if (subject.isBlank()) "Ders seç" else Subject.labelFor(subject)) }
+                DropdownMenu(expanded = showSubjects, onDismissRequest = { showSubjects = false }) {
+                    Subject.entries.forEach { item ->
+                        DropdownMenuItem(text = { Text(item.label) }, onClick = {
+                            subject = item.name
+                            showSubjects = false
+                        })
+                    }
+                }
+            }
+            if (attempted && !draft.validSubject) FormError("Bir ders seç.")
+            FormField(topic, { topic = it }, "Konu", busy, attempted && topic.isBlank())
+            if (suggestions.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    suggestions.forEach { suggestion ->
+                        AssistChip(
+                            onClick = { topic = suggestion },
+                            label = { Text(suggestion) },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+            }
+
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Soru", style = MaterialTheme.typography.titleMedium)
+                    if (photo != null) QuestionPhoto(photo)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(if (photo == null) "Fotoğraf seç" else "Fotoğrafı değiştir") }
+                        if (photo != null) {
+                            TextButton(
+                                onClick = {
+                                    stagedPhoto?.let(notebook.photos::discard)
+                                    stagedPhoto = null
+                                    keepPhoto = false
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Fotoğrafı kaldır") }
+                        }
+                    }
+                    FormField(prompt, { prompt = it }, "Soru metni", busy, attempted && needsPrompt, 3)
+                    if (attempted && needsPrompt) FormError("Soru metnini yaz veya bir fotoğraf seç.")
+                }
+            }
+            FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy, attempted && correctAnswer.isBlank(), 2)
+            if (showNotes) {
+                FormField(originalAnswer, { originalAnswer = it }, "Önceki cevabın (isteğe bağlı)", busy)
+                FormField(source, { source = it }, "Kaynak (isteğe bağlı)", busy)
+                FormField(reason, { reason = it }, "Hata nedeni (isteğe bağlı)", busy, minLines = 2)
+            } else {
+                TextButton(
+                    onClick = { showNotes = true },
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Kaynak ve hata notu ekle") }
+            }
+            if (existing != null) {
+                TextButton(
+                    onClick = { confirmDelete = true },
+                    enabled = !busy,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Soruyu sil", color = MaterialTheme.colorScheme.error) }
+            }
+            actionError?.let { FormError(it) }
+        }
+        Button(
+            onClick = {
+                attempted = true
+                if (!draft.validSubject || topic.isBlank() || correctAnswer.isBlank() || needsPrompt) {
+                    actionError = "Dersi, konuyu, soruyu ve doğru cevabı kontrol et."
+                } else {
+                    busy = true
+                    actionError = null
+                    scope.launch {
+                        try {
+                            notebook.save(existing?.id, draft)
+                            onSaved()
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            actionError = "Soru kaydedilemedi. Bilgilerin burada, yeniden deneyebilirsin."
+                        } finally {
+                            busy = false
+                        }
+                    }
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp).heightIn(min = 48.dp),
+        ) { Text(if (busy) "Lütfen bekle" else "Kaydet") }
+    }
+
+    if (confirmDiscard) {
+        AlertDialog(
+            onDismissRequest = { confirmDiscard = false },
+            title = { Text("Taslak silinsin mi?") },
+            text = { Text("Kaydedilmemiş değişiklikler silinecek.") },
+            confirmButton = { TextButton(onClick = ::discardAndClose) { Text("Taslağı sil") } },
+            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Devam et") } },
+        )
+    }
+    if (confirmDelete && existing != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Soru silinsin mi?") },
+            text = { Text("Soru, varsa fotoğrafı ve tekrar ilerlemesi silinecek.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDelete = false
+                        busy = true
+                        scope.launch {
+                            try {
+                                notebook.delete(existing)
+                                discardAndClose()
+                            } catch (error: CancellationException) {
+                                throw error
+                            } catch (_: Exception) {
+                                actionError = "Soru silinemedi. Yeniden dene."
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) { Text("Sil") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Vazgeç") } },
+        )
+    }
+}
+
+@Composable
+private fun FormField(
+    value: String,
+    onChange: (String) -> Unit,
+    label: String,
+    busy: Boolean,
+    invalid: Boolean = false,
+    minLines: Int = 1,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        enabled = !busy,
+        isError = invalid,
+        supportingText = if (invalid && minLines == 1) { { Text("Bu alanı doldur.") } } else null,
+        singleLine = minLines == 1,
+        minLines = minLines,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun FormError(message: String) {
+    Text(
+        message,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+    )
+}
