@@ -1,0 +1,128 @@
+package tr.yanlisdefterim
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun AppearanceScreen(saves: Long?, appearance: Appearance, settings: AppearanceSettings) {
+    if (saves == null) {
+        LoadingPage()
+        return
+    }
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        RewardProgressCard(saves)
+        Reward.entries.forEach { reward ->
+            RewardPreview(
+                reward = reward,
+                unlocked = saves >= reward.threshold,
+                selected = appearance.selected(reward),
+                onSelect = { settings.select(reward, !appearance.selected(reward), saves) },
+            )
+        }
+    }
+}
+
+@Composable
+fun RewardProgressCard(saves: Long, onOpen: (() -> Unit)? = null) {
+    val next = Reward.next(saves)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        shape = MaterialTheme.shapes.large,
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("Görünüm ödülleri", style = MaterialTheme.typography.titleMedium)
+            if (next == null) {
+                Text("İki görünüm de açıldı.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                Text("$saves/${next.threshold} kayıt · ${next.label}", style = MaterialTheme.typography.bodyMedium)
+                LinearProgressIndicator(
+                    progress = { (saves.toFloat() / next.threshold).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (onOpen != null) {
+                OutlinedButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Görünümler")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RewardPreview(reward: Reward, unlocked: Boolean, selected: Boolean, onSelect: () -> Unit) {
+    val midnight = reward == Reward.MIDNIGHT
+    val preview = if (midnight) Color(0xFF222855) else MaterialTheme.colorScheme.primaryContainer
+    val ink = if (midnight) Color(0xFFE4E6FF) else MaterialTheme.colorScheme.onPrimaryContainer
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = preview,
+                contentColor = ink,
+            ) {
+                Box {
+                    if (!midnight) GridPaper(ink.copy(alpha = 0.12f), Modifier.matchParentSize())
+                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            reward.label,
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.semantics { heading() },
+                        )
+                        Text(if (midnight) "Uygulama teması" else "Tekrar kartı tasarımı")
+                    }
+                }
+            }
+            if (unlocked) {
+                OutlinedButton(onClick = onSelect, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text(if (selected) "Varsayılana dön" else if (midnight) "Temayı uygula" else "Kart tasarımını uygula")
+                }
+                if (selected) Text("Kullanımda", style = MaterialTheme.typography.labelMedium)
+            } else {
+                Text("${reward.threshold} soru kaydedince açılır.", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+    }
+}
+
+@Composable
+fun GridPaper(lineColor: Color, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val spacing = 19.dp.toPx()
+        var x = spacing
+        while (x < size.width) {
+            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height))
+            x += spacing
+        }
+        var y = spacing
+        while (y < size.height) {
+            drawLine(lineColor, Offset(0f, y), Offset(size.width, y))
+            y += spacing
+        }
+    }
+}

@@ -46,7 +46,7 @@ import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private enum class Status(val label: String) {
-    ALL("Tümü"), WAITING("Bekliyor"), LEARNED("Öğrenildi")
+    ALL("Tümü"), INCOMPLETE("Cevap eksik"), WAITING("Bekliyor"), LEARNED("Öğrenildi")
 }
 
 @Composable
@@ -54,6 +54,7 @@ fun NotebookScreen(
     entries: List<Question>?,
     photos: QuestionPhotos,
     today: Long,
+    pendingOnly: Boolean = false,
     onOpen: (Long) -> Unit,
 ) {
     if (entries == null) {
@@ -63,13 +64,14 @@ fun NotebookScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var subject by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf(Status.ALL) }
-    val filtered = remember(entries, query, subject, status) {
+    val filtered = remember(entries, query, subject, status, pendingOnly) {
         entries.filter { question ->
             (subject.isEmpty() || question.subject == subject) &&
                 when (status) {
-                    Status.ALL -> true
-                    Status.WAITING -> question.dueDay != null
-                    Status.LEARNED -> question.dueDay == null
+                    Status.ALL -> !pendingOnly || !question.hasAnswer
+                    Status.INCOMPLETE -> !question.hasAnswer
+                    Status.WAITING -> question.hasAnswer && question.dueDay != null
+                    Status.LEARNED -> question.hasAnswer && question.dueDay == null
                 } && matchesSearch(question, query)
         }
     }
@@ -98,7 +100,7 @@ fun NotebookScreen(
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 SubjectFilter(subject) { subject = it }
-                Status.entries.forEach { item ->
+                if (!pendingOnly) Status.entries.forEach { item ->
                     FilterChip(
                         selected = status == item,
                         onClick = { status = item },
@@ -112,9 +114,16 @@ fun NotebookScreen(
             item {
                 val finding = query.isNotBlank() || subject.isNotEmpty() || status != Status.ALL
                 EmptyPanel(
-                    title = if (finding) "Soru bulunamadı" else "Defterin boş",
-                    detail = if (finding) "Aramayı veya filtreleri değiştir." else
-                        "İlk yanlışını kaydetmek için Soru ekle’ye dokun.",
+                    title = when {
+                        finding -> "Soru bulunamadı"
+                        pendingOnly -> "Cevap bekleyen soru yok"
+                        else -> "Defterin boş"
+                    },
+                    detail = when {
+                        finding -> "Aramayı veya filtreleri değiştir."
+                        pendingOnly -> "Cevapsız kaydettiğin sorular burada görünecek."
+                        else -> "İlk yanlışını kaydetmek için Soru ekle’ye dokun."
+                    },
                 )
             }
         }
@@ -178,10 +187,10 @@ private fun QuestionRow(question: Question, photos: QuestionPhotos, today: Long,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         ListItem(
-            headlineContent = { Text(question.topic, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            headlineContent = { Text(question.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent = {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (question.prompt.isNotBlank()) {
+                    if (question.topic.isNotBlank() && question.prompt.isNotBlank()) {
                         Text(question.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Text(reviewStatus(question, today), color = MaterialTheme.colorScheme.primary)
@@ -192,7 +201,7 @@ private fun QuestionRow(question: Question, photos: QuestionPhotos, today: Long,
             },
             trailingContent = {
                 Icon(
-                    if (question.dueDay == null) Icons.Default.Check else Icons.Default.Refresh,
+                    if (question.hasAnswer && question.dueDay == null) Icons.Default.Check else Icons.Default.Refresh,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
                 )
@@ -205,6 +214,7 @@ private fun QuestionRow(question: Question, photos: QuestionPhotos, today: Long,
 private val shortDate = DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("tr-TR"))
 
 private fun reviewStatus(question: Question, today: Long): String {
+    if (!question.hasAnswer) return "Cevap eksik"
     val due = question.dueDay ?: return "Öğrenildi"
     if (due <= today) return "Bekliyor · Bugün"
     return "Bekliyor · ${LocalDate.ofEpochDay(due).format(shortDate)}"

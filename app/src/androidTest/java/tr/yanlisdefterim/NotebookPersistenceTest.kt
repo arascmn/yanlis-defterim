@@ -14,6 +14,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -116,8 +117,66 @@ class NotebookPersistenceTest {
         assertFalse(photos.saved(retake).exists())
     }
 
+    @Test
+    fun unansweredPhotoEarnsOneUnlockCreditAndEntersReviewOnlyAfterAnswering() = runBlocking {
+        val capture = testPicture()
+        val quickDraft = draft(capture.name).copy(topic = "", correctAnswer = " ")
+
+        assertEquals(1L, notebook.save(null, quickDraft)?.saves)
+        val pending = notebook.questions.first().single()
+        assertFalse(pending.hasAnswer)
+        assertNull(pending.dueDay)
+        assertEquals(0, notebook.countDue())
+        assertNotNull(pending.photoName)
+
+        assertNull(notebook.save(pending.id, quickDraft.copy(stagedPhoto = null, correctAnswer = "9")))
+        val answered = requireNotNull(notebook.find(pending.id))
+        assertEquals(rules.today(), answered.dueDay)
+        assertEquals(1, notebook.countDue())
+        assertEquals(1L, notebook.saveCount.first())
+
+        notebook.delete(answered)
+        database.close()
+        openDatabase()
+        assertEquals(1L, notebook.saveCount.first())
+        assertTrue(notebook.questions.first().isEmpty())
+    }
+
+    @Test
+    fun migrationCreditsExistingSavesWithoutChangingQuestionOrReviewData() = runBlocking {
+        database.close()
+        context.deleteDatabase(name)
+        context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use { old ->
+            old.execSQL("""
+                CREATE TABLE questions (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                    subject TEXT NOT NULL, topic TEXT NOT NULL, prompt TEXT NOT NULL,
+                    correctAnswer TEXT NOT NULL, originalAnswer TEXT NOT NULL, source TEXT NOT NULL,
+                    reason TEXT NOT NULL, photoName TEXT, dueDay INTEGER, streak INTEGER NOT NULL
+                )
+            """.trimIndent())
+            val photo = photos.publish(testPicture().name)
+            old.execSQL("""
+                INSERT INTO questions (subject, topic, prompt, correctAnswer, originalAnswer, source, reason, photoName, dueDay, streak)
+                VALUES ('MATEMATIK', 'Eski soru', '2 + 2', '4', '', '', '', ?, ?, 2)
+            """.trimIndent(), arrayOf(photo, rules.today() + 7))
+            old.version = 1
+        }
+
+        openDatabase()
+        assertEquals(1L, notebook.saveCount.first())
+        val migrated = notebook.questions.first().single()
+        assertEquals("Eski soru", migrated.topic)
+        assertEquals("4", migrated.correctAnswer)
+        assertEquals(2, migrated.streak)
+        assertEquals(rules.today() + 7, migrated.dueDay)
+        assertNotNull(decodePhoto(photos.saved(requireNotNull(migrated.photoName)), 64))
+    }
+
     private fun openDatabase() {
-        database = Room.databaseBuilder(context, NotebookDatabase::class.java, name).build()
+        database = Room.databaseBuilder(context, NotebookDatabase::class.java, name)
+            .addMigrations(notebookMigration1To2)
+            .build()
         notebook = Notebook(database, photos, rules)
     }
 

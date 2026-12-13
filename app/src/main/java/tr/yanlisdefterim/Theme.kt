@@ -57,10 +57,27 @@ private val notebookDark = darkColorScheme(
     outlineVariant = Color(0xFF474451),
 )
 
+private val midnightIndigo = notebookDark.copy(
+    primary = Color(0xFFC0C8FF),
+    onPrimary = Color(0xFF232C68),
+    primaryContainer = Color(0xFF333D83),
+    onPrimaryContainer = Color(0xFFE2E6FF),
+    background = Color(0xFF12152B),
+    onBackground = Color(0xFFE8E9FB),
+    surface = Color(0xFF12152B),
+    onSurface = Color(0xFFE8E9FB),
+    surfaceContainerLow = Color(0xFF1A1E38),
+    surfaceContainer = Color(0xFF222643),
+    surfaceContainerHigh = Color(0xFF2C3150),
+    onSurfaceVariant = Color(0xFFC7CAE6),
+)
+
 @Composable
-fun NotebookTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = if (isSystemInDarkTheme()) notebookDark else notebookLight,
-        content = content,
-    )
+fun NotebookTheme(midnight: Boolean = false, content: @Composable () -> Unit) {
+    val colors = when {
+        midnight -> midnightIndigo
+        isSystemInDarkTheme() -> notebookDark
+        else -> notebookLight
+    }
+    MaterialTheme(colorScheme = colors, content = content)
 }

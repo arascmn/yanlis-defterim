@@ -13,6 +13,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
 import androidx.room.withTransaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -50,15 +52,35 @@ data class Question(
     val photoName: String?,
     val dueDay: Long?,
     val streak: Int = 0,
-)
+) {
+    val hasAnswer: Boolean get() = correctAnswer.isNotBlank()
+    val title: String get() = topic.ifBlank {
+        prompt.lineSequence().firstOrNull { it.isNotBlank() }?.take(72) ?: "Fotoğraflı soru"
+    }
+}
+
+@Entity(tableName = "reward_progress")
+data class RewardProgress(@PrimaryKey val id: Int, val saves: Long)
 
 @Dao
 interface QuestionDao {
     @Query("SELECT * FROM questions ORDER BY id DESC")
     fun observeAll(): Flow<List<Question>>
 
-    @Query("SELECT COUNT(*) FROM questions WHERE dueDay <= :today")
+    @Query("SELECT COUNT(*) FROM questions WHERE dueDay <= :today AND trim(correctAnswer) <> ''")
     suspend fun countDue(today: Long): Int
+
+    @Query("SELECT COALESCE((SELECT saves FROM reward_progress WHERE id = 1), 0)")
+    fun observeSaveCount(): Flow<Long>
+
+    @Query("SELECT saves FROM reward_progress WHERE id = 1")
+    suspend fun saveCount(): Long
+
+    @Query("INSERT OR IGNORE INTO reward_progress (id, saves) VALUES (1, 0)")
+    suspend fun initializeSaveCount()
+
+    @Query("UPDATE reward_progress SET saves = saves + 1 WHERE id = 1")
+    suspend fun increaseSaveCount()
 
     @Query("SELECT * FROM questions WHERE id = :id")
     suspend fun find(id: Long): Question?
@@ -74,7 +96,7 @@ interface QuestionDao {
 
     @Query("""
         UPDATE questions SET streak = :nextStreak, dueDay = :nextDay
-        WHERE id = :id AND streak = :previousStreak AND dueDay = :previousDay
+        WHERE id = :id AND streak = :previousStreak AND dueDay = :previousDay AND trim(correctAnswer) <> ''
     """)
     suspend fun updateReview(
         id: Long,
@@ -85,20 +107,32 @@ interface QuestionDao {
     ): Int
 }
 
-@Database(entities = [Question::class], version = 1, exportSchema = true)
+@Database(entities = [Question::class, RewardProgress::class], version = 2, exportSchema = true)
 abstract class NotebookDatabase : RoomDatabase() {
     abstract fun questions(): QuestionDao
 }
 
+internal val notebookMigration1To2 = object : Migration(1, 2) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS reward_progress (id INTEGER NOT NULL PRIMARY KEY, saves INTEGER NOT NULL)")
+        db.execSQL("INSERT INTO reward_progress (id, saves) SELECT 1, COUNT(*) FROM questions")
+    }
+}
+
 class NotebookApplication : Application() {
     private val database by lazy {
-        Room.databaseBuilder(this, NotebookDatabase::class.java, "notebook.db").build()
+        Room.databaseBuilder(this, NotebookDatabase::class.java, "notebook.db")
+            .addMigrations(notebookMigration1To2)
+            .build()
     }
     val notebook by lazy { Notebook(database, QuestionPhotos(this)) }
+    val appearance by lazy { AppearanceSettings(this) }
 }
 
 class NotebookModel(application: Application) : AndroidViewModel(application) {
-    val notebook = (application as NotebookApplication).notebook
+    private val app = application as NotebookApplication
+    val notebook = app.notebook
+    val appearance = app.appearance
 }
 
 data class Draft(
@@ -134,7 +168,7 @@ class ReviewRules(private val fixedClock: Clock? = null) {
 }
 
 fun dueQuestions(questions: List<Question>, today: Long): List<Question> =
-    questions.filter { it.dueDay != null && it.dueDay <= today }
+    questions.filter { it.hasAnswer && it.dueDay != null && it.dueDay <= today }
         .sortedWith(compareBy(Question::dueDay, Question::id))
 
 private val turkish = Locale.forLanguageTag("tr-TR")
@@ -142,9 +176,13 @@ private val turkish = Locale.forLanguageTag("tr-TR")
 fun searchKey(value: String): String = value.trim().lowercase(turkish).replace('ı', 'i')
 
 fun matchesSearch(question: Question, query: String): Boolean {
-    val fields = listOf(question.prompt, question.topic, question.source).map(::searchKey)
+    val fields = listOf(question.prompt, question.topic, question.source, Subject.labelFor(question.subject)).map(::searchKey)
     return searchKey(query).split(Regex("\\s+")).all { term -> fields.any { term in it } }
 }
+
+data class SaveReceipt(val saves: Long)
+
+private data class SaveChange(val previousPhoto: String?, val receipt: SaveReceipt?)
 
 class Notebook(
     private val database: NotebookDatabase,
@@ -153,43 +191,58 @@ class Notebook(
 ) {
     private val dao = database.questions()
     val questions = dao.observeAll()
+    val saveCount = dao.observeSaveCount()
 
     suspend fun find(id: Long): Question? = dao.find(id)
 
     suspend fun countDue(): Int = dao.countDue(rules.today())
 
-    suspend fun save(id: Long?, draft: Draft) = withContext(Dispatchers.IO + NonCancellable) {
-        require(draft.validSubject && draft.topic.isNotBlank() && draft.correctAnswer.isNotBlank())
+    suspend fun save(id: Long?, draft: Draft): SaveReceipt? = withContext(Dispatchers.IO + NonCancellable) {
+        require(draft.validSubject)
         val copiedPhoto = draft.stagedPhoto?.let(photos::publish)
-        val previousPhoto = try {
+        val change = try {
             database.withTransaction {
                 val existing = id?.let { dao.find(it) ?: throw IOException("Question missing") }
                 val retainedPhoto = existing?.photoName?.takeIf { draft.keepPhoto && photos.saved(it).isFile }
                 val photo = copiedPhoto ?: retainedPhoto
                 require(draft.prompt.isNotBlank() || photo != null)
+                val answer = draft.correctAnswer.trim()
+                val existingAnswer = existing?.hasAnswer == true
                 val record = Question(
                     id = existing?.id ?: 0,
                     subject = draft.subject,
                     topic = draft.topic.trim(),
                     prompt = draft.prompt.trim(),
-                    correctAnswer = draft.correctAnswer.trim(),
+                    correctAnswer = answer,
                     originalAnswer = draft.originalAnswer.trim(),
                     source = draft.source.trim(),
                     reason = draft.reason.trim(),
                     photoName = photo,
-                    dueDay = if (existing == null) rules.today() else existing.dueDay,
-                    streak = existing?.streak ?: 0,
+                    dueDay = when {
+                        answer.isEmpty() -> null
+                        existingAnswer -> existing?.dueDay
+                        else -> rules.today()
+                    },
+                    streak = if (answer.isNotEmpty() && existingAnswer) existing?.streak ?: 0 else 0,
                 )
-                if (existing == null) dao.insert(record)
-                else if (dao.update(record) == 0) throw IOException("Question missing")
-                existing?.photoName?.takeIf { it != photo }
+                val receipt = if (existing == null) {
+                    dao.insert(record)
+                    dao.initializeSaveCount()
+                    dao.increaseSaveCount()
+                    SaveReceipt(dao.saveCount())
+                } else {
+                    if (dao.update(record) == 0) throw IOException("Question missing")
+                    null
+                }
+                SaveChange(existing?.photoName?.takeIf { it != photo }, receipt)
             }
         } catch (error: Exception) {
             copiedPhoto?.let { photos.saved(it).delete() }
             throw error
         }
-        previousPhoto?.let { photos.saved(it).delete() }
+        change.previousPhoto?.let { photos.saved(it).delete() }
         draft.stagedPhoto?.let(photos::discard)
+        change.receipt
     }
 
     suspend fun delete(question: Question) = withContext(Dispatchers.IO + NonCancellable) {
@@ -203,7 +256,7 @@ class Notebook(
 
     suspend fun review(question: Question, result: ReviewResult): Boolean {
         val previousDay = question.dueDay ?: return false
-        if (previousDay > rules.today()) return false
+        if (!question.hasAnswer || previousDay > rules.today()) return false
         val next = rules.after(question.streak, result)
         return dao.updateReview(question.id, question.streak, previousDay, next.streak, next.dueDay) == 1
     }
