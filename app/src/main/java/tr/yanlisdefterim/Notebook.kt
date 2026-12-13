@@ -12,6 +12,7 @@ import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
+import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -93,7 +94,7 @@ class NotebookApplication : Application() {
     private val database by lazy {
         Room.databaseBuilder(this, NotebookDatabase::class.java, "notebook.db").build()
     }
-    val notebook by lazy { Notebook(database.questions(), QuestionPhotos(this)) }
+    val notebook by lazy { Notebook(database, QuestionPhotos(this)) }
 }
 
 class NotebookModel(application: Application) : AndroidViewModel(application) {
@@ -146,10 +147,11 @@ fun matchesSearch(question: Question, query: String): Boolean {
 }
 
 class Notebook(
-    private val dao: QuestionDao,
+    private val database: NotebookDatabase,
     val photos: QuestionPhotos,
     private val rules: ReviewRules = ReviewRules(),
 ) {
+    private val dao = database.questions()
     val questions = dao.observeAll()
 
     suspend fun find(id: Long): Question? = dao.find(id)
@@ -157,38 +159,46 @@ class Notebook(
     suspend fun countDue(): Int = dao.countDue(rules.today())
 
     suspend fun save(id: Long?, draft: Draft) = withContext(Dispatchers.IO + NonCancellable) {
-        val existing = id?.let { dao.find(it) ?: throw IOException("Question missing") }
-        val retainedPhoto = existing?.photoName?.takeIf { draft.keepPhoto && photos.saved(it).isFile }
         require(draft.validSubject && draft.topic.isNotBlank() && draft.correctAnswer.isNotBlank())
-        require(draft.prompt.isNotBlank() || draft.stagedPhoto != null || retainedPhoto != null)
         val copiedPhoto = draft.stagedPhoto?.let(photos::publish)
-        val photo = copiedPhoto ?: retainedPhoto
-        try {
-            val record = Question(
-                id = existing?.id ?: 0,
-                subject = draft.subject,
-                topic = draft.topic.trim(),
-                prompt = draft.prompt.trim(),
-                correctAnswer = draft.correctAnswer.trim(),
-                originalAnswer = draft.originalAnswer.trim(),
-                source = draft.source.trim(),
-                reason = draft.reason.trim(),
-                photoName = photo,
-                dueDay = if (existing == null) rules.today() else existing.dueDay,
-                streak = existing?.streak ?: 0,
-            )
-            if (existing == null) dao.insert(record)
-            else if (dao.update(record) == 0) throw IOException("Question missing")
+        val previousPhoto = try {
+            database.withTransaction {
+                val existing = id?.let { dao.find(it) ?: throw IOException("Question missing") }
+                val retainedPhoto = existing?.photoName?.takeIf { draft.keepPhoto && photos.saved(it).isFile }
+                val photo = copiedPhoto ?: retainedPhoto
+                require(draft.prompt.isNotBlank() || photo != null)
+                val record = Question(
+                    id = existing?.id ?: 0,
+                    subject = draft.subject,
+                    topic = draft.topic.trim(),
+                    prompt = draft.prompt.trim(),
+                    correctAnswer = draft.correctAnswer.trim(),
+                    originalAnswer = draft.originalAnswer.trim(),
+                    source = draft.source.trim(),
+                    reason = draft.reason.trim(),
+                    photoName = photo,
+                    dueDay = if (existing == null) rules.today() else existing.dueDay,
+                    streak = existing?.streak ?: 0,
+                )
+                if (existing == null) dao.insert(record)
+                else if (dao.update(record) == 0) throw IOException("Question missing")
+                existing?.photoName?.takeIf { it != photo }
+            }
         } catch (error: Exception) {
             copiedPhoto?.let { photos.saved(it).delete() }
             throw error
         }
-        existing?.photoName?.takeIf { it != photo }?.let { photos.saved(it).delete() }
+        previousPhoto?.let { photos.saved(it).delete() }
         draft.stagedPhoto?.let(photos::discard)
     }
 
     suspend fun delete(question: Question) = withContext(Dispatchers.IO + NonCancellable) {
-        if (dao.delete(question.id) != 0) question.photoName?.let { photos.saved(it).delete() }
+        val photo = database.withTransaction {
+            val current = dao.find(question.id) ?: return@withTransaction null
+            dao.delete(current.id)
+            current.photoName
+        }
+        photo?.let { photos.saved(it).delete() }
     }
 
     suspend fun review(question: Question, result: ReviewResult): Boolean {
