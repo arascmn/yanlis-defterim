@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -55,8 +56,9 @@ fun EditorScreen(
     id: Long?,
     entries: List<Question>,
     notebook: Notebook,
+    startWithCamera: Boolean,
     onClose: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (SaveReceipt?) -> Unit,
 ) {
     val record by produceState(EditorRecord(id == null, null), id) {
         if (id != null) value = EditorRecord(true, notebook.find(id))
@@ -73,7 +75,7 @@ fun EditorScreen(
         }
         return
     }
-    QuestionEditor(record.question, entries, notebook, onClose, onSaved)
+    QuestionEditor(record.question, entries, notebook, startWithCamera, onClose, onSaved)
 }
 
 @Composable
@@ -81,8 +83,9 @@ private fun QuestionEditor(
     existing: Question?,
     entries: List<Question>,
     notebook: Notebook,
+    startWithCamera: Boolean,
     onClose: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: (SaveReceipt?) -> Unit,
 ) {
     var subject by rememberSaveable { mutableStateOf(existing?.subject.orEmpty()) }
     var topic by rememberSaveable { mutableStateOf(existing?.topic.orEmpty()) }
@@ -96,6 +99,7 @@ private fun QuestionEditor(
     var busy by remember { mutableStateOf(false) }
     var showSubjects by remember { mutableStateOf(false) }
     var attempted by rememberSaveable { mutableStateOf(false) }
+    var showTopic by rememberSaveable { mutableStateOf(existing?.topic?.isNotBlank() == true) }
     var actionError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
@@ -107,6 +111,7 @@ private fun QuestionEditor(
         ?: existing?.photoName?.takeIf { keepPhoto }?.let(notebook.photos::saved)
     val draft = Draft(subject, topic, prompt, correctAnswer, originalAnswer, source, reason, keepPhoto, stagedPhoto)
     val needsPrompt = prompt.isBlank() && photo?.isFile != true
+    val finishingAnswer = existing?.hasAnswer == false
     val dirty = subject != existing?.subject.orEmpty() || topic != existing?.topic.orEmpty() ||
         prompt != existing?.prompt.orEmpty() || correctAnswer != existing?.correctAnswer.orEmpty() ||
         originalAnswer != existing?.originalAnswer.orEmpty() || source != existing?.source.orEmpty() ||
@@ -132,11 +137,31 @@ private fun QuestionEditor(
         if (granted) cameraOpen = true
     }
 
+    fun requestCamera() {
+        cameraDenied = false
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            cameraOpen = true
+        } else {
+            cameraPermission.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    var cameraLaunchHandled by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(startWithCamera) {
+        if (startWithCamera && !cameraLaunchHandled) {
+            cameraLaunchHandled = true
+            requestCamera()
+        }
+    }
+
     if (cameraOpen) {
         CameraScreen(notebook.photos, onClose = { cameraOpen = false }) { name ->
             stagedPhoto?.let(notebook.photos::discard)
             stagedPhoto = name
             cameraOpen = false
+            if (subject.isBlank()) showSubjects = true
         }
     }
 
@@ -155,6 +180,25 @@ private fun QuestionEditor(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Box {
+                OutlinedButton(
+                    onClick = { showSubjects = true },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) { Text(if (subject.isBlank()) "Ders seç" else Subject.labelFor(subject)) }
+                DropdownMenu(expanded = showSubjects, onDismissRequest = { showSubjects = false }) {
+                    Subject.entries.forEach { item ->
+                        DropdownMenuItem(text = { Text(item.label) }, onClick = {
+                            subject = item.name
+                            showSubjects = false
+                        })
+                    }
+                }
+            }
+            if (attempted && !draft.validSubject) FormError("Bir ders seç.")
+            if (finishingAnswer) {
+                FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy, minLines = 2)
+            }
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -165,12 +209,7 @@ private fun QuestionEditor(
                     if (photo != null) QuestionPhoto(photo)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
-                            onClick = {
-                                cameraDenied = false
-                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                                    PackageManager.PERMISSION_GRANTED
-                                ) cameraOpen = true else cameraPermission.launch(Manifest.permission.CAMERA)
-                            },
+                            onClick = ::requestCamera,
                             enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) { Text(if (photo == null) "Fotoğraf çek" else "Yeniden çek") }
@@ -194,42 +233,35 @@ private fun QuestionEditor(
                             })
                         }) { Text("Kamera izni ayarları") }
                     }
-                    FormField(prompt, { prompt = it }, "Soru metni", busy, attempted && needsPrompt, 3)
+                    FormField(prompt, { prompt = it }, "Soru metni", busy, attempted && needsPrompt, 2)
                     if (attempted && needsPrompt) FormError("Soru metnini yaz veya fotoğraf çek.")
                 }
             }
 
-            Text("Ders ve konu", style = MaterialTheme.typography.titleMedium)
-            Box {
-                OutlinedButton(
-                    onClick = { showSubjects = true },
+            if (!finishingAnswer) {
+                FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap (isteğe bağlı)", busy, minLines = 2)
+            }
+            if (showTopic) {
+                FormField(topic, { topic = it }, "Konu (isteğe bağlı)", busy)
+                if (suggestions.isNotEmpty()) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        suggestions.forEach { suggestion ->
+                            AssistChip(
+                                onClick = { topic = suggestion },
+                                label = { Text(suggestion) },
+                                enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            )
+                        }
+                    }
+                }
+            } else {
+                TextButton(
+                    onClick = { showTopic = true },
                     enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text(if (subject.isBlank()) "Ders seç" else Subject.labelFor(subject)) }
-                DropdownMenu(expanded = showSubjects, onDismissRequest = { showSubjects = false }) {
-                    Subject.entries.forEach { item ->
-                        DropdownMenuItem(text = { Text(item.label) }, onClick = {
-                            subject = item.name
-                            showSubjects = false
-                        })
-                    }
-                }
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Konu ekle") }
             }
-            if (attempted && !draft.validSubject) FormError("Bir ders seç.")
-            FormField(topic, { topic = it }, "Konu", busy, attempted && topic.isBlank())
-            if (suggestions.isNotEmpty()) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    suggestions.forEach { suggestion ->
-                        AssistChip(
-                            onClick = { topic = suggestion },
-                            label = { Text(suggestion) },
-                            enabled = !busy,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        )
-                    }
-                }
-            }
-            FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy, attempted && correctAnswer.isBlank(), 2)
             if (showNotes) {
                 FormField(originalAnswer, { originalAnswer = it }, "Önceki cevabın (isteğe bağlı)", busy)
                 FormField(source, { source = it }, "Kaynak (isteğe bağlı)", busy)
@@ -248,20 +280,24 @@ private fun QuestionEditor(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Soruyu sil", color = MaterialTheme.colorScheme.error) }
             }
-            actionError?.let { FormError(it) }
+        }
+        actionError?.let { message ->
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+                FormError(message)
+            }
         }
         Button(
             onClick = {
                 attempted = true
-                if (!draft.validSubject || topic.isBlank() || correctAnswer.isBlank() || needsPrompt) {
-                    actionError = "Dersi, konuyu, soruyu ve doğru cevabı kontrol et."
+                if (!draft.validSubject || needsPrompt) {
+                    actionError = "Bir ders seç ve fotoğraf çek veya soruyu yaz."
                 } else {
                     busy = true
                     actionError = null
                     scope.launch {
                         try {
-                            notebook.save(existing?.id, draft)
-                            onSaved()
+                            val receipt = notebook.save(existing?.id, draft)
+                            onSaved(receipt)
                         } catch (error: CancellationException) {
                             throw error
                         } catch (_: Exception) {

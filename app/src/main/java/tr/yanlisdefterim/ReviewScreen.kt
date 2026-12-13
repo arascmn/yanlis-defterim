@@ -43,6 +43,7 @@ fun ReviewScreen(
     notebook: Notebook,
     today: Long,
     onAdd: () -> Unit,
+    gridPaper: Boolean = false,
 ) {
     if (entries == null) {
         LoadingPage()
@@ -83,6 +84,7 @@ fun ReviewScreen(
                     current = answered + 1,
                     total = answered + due.size,
                     notebook = notebook,
+                    gridPaper = gridPaper,
                     modifier = Modifier.weight(1f),
                 ) { result ->
                     if (notebook.review(question, result)) {
@@ -101,6 +103,7 @@ private fun Flashcard(
     current: Int,
     total: Int,
     notebook: Notebook,
+    gridPaper: Boolean,
     modifier: Modifier = Modifier,
     onReview: suspend (ReviewResult) -> Unit,
 ) {
@@ -150,31 +153,39 @@ private fun Flashcard(
                 shape = MaterialTheme.shapes.extraLarge,
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        if (revealed) "Arka yüz · Cevap" else "Ön yüz · Soru",
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                    if (revealed) {
+                Box {
+                    if (gridPaper) {
+                        val line = if (revealed) colors.onTertiaryContainer else colors.onPrimaryContainer
+                        GridPaper(line.copy(alpha = 0.12f), Modifier.matchParentSize())
+                    }
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            question.correctAnswer,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.semantics { heading() },
+                            if (revealed) "Arka yüz · Cevap" else "Ön yüz · Soru",
+                            style = MaterialTheme.typography.labelLarge,
                         )
-                        if (question.originalAnswer.isNotBlank()) Text("Önceki cevabın: ${question.originalAnswer}")
-                        if (question.reason.isNotBlank()) Text("Hata notu: ${question.reason}")
-                    } else {
-                        Text(
-                            question.topic,
-                            style = MaterialTheme.typography.headlineSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        if (question.prompt.isNotBlank()) {
-                            Text(question.prompt, style = MaterialTheme.typography.bodyLarge)
+                        if (revealed) {
+                            Text(
+                                question.correctAnswer,
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            if (question.originalAnswer.isNotBlank()) Text("Önceki cevabın: ${question.originalAnswer}")
+                            if (question.reason.isNotBlank()) Text("Hata notu: ${question.reason}")
+                        } else {
+                            val heading = question.topic.ifBlank { question.prompt.ifBlank { question.title } }
+                            Text(
+                                heading,
+                                style = if (question.topic.isNotBlank()) MaterialTheme.typography.headlineSmall
+                                    else MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (question.topic.isNotBlank()) FontWeight.SemiBold else FontWeight.Normal,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            if (question.topic.isNotBlank() && question.prompt.isNotBlank()) {
+                                Text(question.prompt, style = MaterialTheme.typography.bodyLarge)
+                            }
+                            question.photoName?.let { QuestionPhoto(notebook.photos.saved(it)) }
                         }
-                        question.photoName?.let { QuestionPhoto(notebook.photos.saved(it)) }
                     }
                 }
             }

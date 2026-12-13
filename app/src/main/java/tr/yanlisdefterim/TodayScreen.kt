@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,8 +23,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,14 +45,19 @@ fun TodayScreen(
     entries: List<Question>?,
     today: LocalDate,
     onAdd: () -> Unit,
+    onCamera: () -> Unit,
     onReview: () -> Unit,
+    onPending: () -> Unit,
+    saves: Long?,
+    onAppearance: () -> Unit,
 ) {
     if (entries == null) {
         LoadingPage()
         return
     }
     val due = dueQuestions(entries, today.toEpochDay())
-    val learned = entries.count { it.dueDay == null }
+    val learned = entries.count { it.hasAnswer && it.dueDay == null }
+    val pending = entries.count { !it.hasAnswer }
     val colors = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -102,15 +110,30 @@ fun TodayScreen(
                         },
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    Button(
-                        onClick = if (due.isEmpty()) onAdd else onReview,
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    ) {
-                        if (due.isEmpty()) {
-                            Icon(Icons.Default.Add, contentDescription = null, Modifier.padding(end = 6.dp))
-                        }
-                        Text(if (due.isEmpty()) "Soru ekle" else "Kartları çalış")
+                    if (due.isNotEmpty()) {
+                        Button(
+                            onClick = onReview,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Kartları çalış") }
                     }
+                    if (due.isEmpty()) {
+                        QuickAddActions(onCamera, onAdd)
+                    }
+                }
+            }
+        }
+        if (due.isNotEmpty()) QuickAddActions(onCamera, onAdd)
+        if (pending > 0) {
+            Surface(
+                onClick = onPending,
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = colors.tertiaryContainer,
+                contentColor = colors.onTertiaryContainer,
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Cevap bekleyenler", style = MaterialTheme.typography.titleMedium)
+                    Text("$pending soru · Cevap ekle", style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -121,7 +144,21 @@ fun TodayScreen(
                 SummaryCard("Öğrenildi", learned, Modifier.weight(1f))
             }
         }
+        saves?.let { RewardProgressCard(it, onAppearance) }
         ReminderCard()
+    }
+}
+
+@Composable
+private fun QuickAddActions(onCamera: () -> Unit, onWrite: () -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onCamera, modifier = Modifier.heightIn(min = 48.dp)) {
+            Icon(Icons.Default.Add, contentDescription = null, Modifier.padding(end = 6.dp))
+            Text("Fotoğrafla ekle")
+        }
+        TextButton(onClick = onWrite, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Soru yaz")
+        }
     }
 }
 

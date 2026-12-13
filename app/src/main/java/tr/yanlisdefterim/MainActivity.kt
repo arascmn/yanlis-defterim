@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,12 +28,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -41,6 +49,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavController
@@ -52,6 +61,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
@@ -59,9 +69,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            NotebookTheme {
-                val model: NotebookModel = viewModel()
-                NotebookApp(model.notebook)
+            val model: NotebookModel = viewModel()
+            val appearance by model.appearance.value.collectAsStateWithLifecycle()
+            val dark = appearance.midnight || isSystemInDarkTheme()
+            SideEffect {
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
+            NotebookTheme(midnight = appearance.midnight) {
+                NotebookApp(model.notebook, appearance, model.appearance)
             }
         }
     }
@@ -83,7 +101,7 @@ private fun NavController.openTab(tab: Tab) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotebookApp(notebook: Notebook) {
+private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: AppearanceSettings) {
     val currentDay by produceState(LocalDate.now()) {
         while (true) {
             value = LocalDate.now()
@@ -91,16 +109,41 @@ private fun NotebookApp(notebook: Notebook) {
         }
     }
     val entries by notebook.questions.collectAsStateWithLifecycle(initialValue = null)
+    val saves by notebook.saveCount.collectAsStateWithLifecycle(initialValue = null)
     val navigator = rememberNavController()
+    val feedback = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val openAppearance = { navigator.navigate("appearance") { launchSingleTop = true } }
+    fun showFeedback(receipt: SaveReceipt?) {
+        scope.launch {
+            feedback.currentSnackbarData?.dismiss()
+            val reward = receipt?.let { saved -> Reward.entries.firstOrNull { it.threshold == saved.saves } }
+            val next = receipt?.let { Reward.next(it.saves) }
+            val message = when {
+                receipt == null -> "Soru güncellendi"
+                reward != null -> "Soru kaydedildi · ${reward.label} açıldı!"
+                next != null -> "Soru kaydedildi · ${receipt.saves}/${next.threshold}"
+                else -> "Soru kaydedildi"
+            }
+            val result = feedback.showSnackbar(
+                message = message,
+                actionLabel = if (reward == null) null else "Gör",
+                duration = if (reward == null) SnackbarDuration.Short else SnackbarDuration.Long,
+            )
+            if (result == SnackbarResult.ActionPerformed) openAppearance()
+        }
+    }
     val backDispatcher = LocalOnBackPressedDispatcherOwner.current?.onBackPressedDispatcher
     val current by navigator.currentBackStackEntryAsState()
     val route = current?.destination?.route ?: Tab.TODAY.route
     val activeTab = Tab.entries.firstOrNull { it.route == route }
     val openEditor = { navigator.navigate("editor/0") { launchSingleTop = true } }
+    val openCamera = { navigator.navigate("editor/0?camera=true") { launchSingleTop = true } }
     val closeEditor = { navigator.popBackStack(); Unit }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(feedback) },
         topBar = {
             TopAppBar(
                 title = {
@@ -116,10 +159,10 @@ private fun NotebookApp(notebook: Notebook) {
                             Text("Yanlış Defterim")
                         }
                     } else {
-                        Text(activeTab?.label ?: if (current?.arguments?.getLong("id") == 0L) {
-                            "Soru ekle"
-                        } else {
-                            "Soruyu düzenle"
+                        Text(activeTab?.label ?: when (route) {
+                            "pending" -> "Cevap bekleyenler"
+                            "appearance" -> "Görünümler"
+                            else -> if (current?.arguments?.getLong("id") == 0L) "Soru ekle" else "Soruyu düzenle"
                         })
                     }
                 },
@@ -167,7 +210,13 @@ private fun NotebookApp(notebook: Notebook) {
                 modifier = Modifier.widthIn(max = 640.dp).fillMaxSize(),
             ) {
                 composable(Tab.TODAY.route) {
-                    TodayScreen(entries, currentDay, openEditor) { navigator.openTab(Tab.REVIEW) }
+                    TodayScreen(
+                        entries, currentDay, openEditor, onCamera = openCamera,
+                        onReview = { navigator.openTab(Tab.REVIEW) },
+                        onPending = { navigator.navigate("pending") { launchSingleTop = true } },
+                        saves = saves,
+                        onAppearance = openAppearance,
+                    )
                 }
                 composable(Tab.NOTEBOOK.route) {
                     NotebookScreen(entries, notebook.photos, currentDay.toEpochDay()) { id ->
@@ -175,16 +224,31 @@ private fun NotebookApp(notebook: Notebook) {
                     }
                 }
                 composable(Tab.REVIEW.route) {
-                    ReviewScreen(entries, notebook, currentDay.toEpochDay(), openEditor)
+                    ReviewScreen(entries, notebook, currentDay.toEpochDay(), openEditor, appearance.gridPaper)
+                }
+                composable("pending") {
+                    NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->
+                        navigator.navigate("editor/$id") { launchSingleTop = true }
+                    }
+                }
+                composable("appearance") {
+                    AppearanceScreen(saves, appearance, settings)
                 }
                 composable(
-                    "editor/{id}",
-                    arguments = listOf(navArgument("id") { type = NavType.LongType }),
+                    "editor/{id}?camera={camera}",
+                    arguments = listOf(
+                        navArgument("id") { type = NavType.LongType },
+                        navArgument("camera") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
+                    ),
                 ) { entry ->
                     val id = entry.arguments?.getLong("id")?.takeIf { it > 0 }
-                    EditorScreen(id, entries.orEmpty(), notebook, closeEditor) {
+                    val startWithCamera = entry.arguments?.getBoolean("camera") == true
+                    EditorScreen(id, entries.orEmpty(), notebook, startWithCamera, closeEditor) { receipt ->
                         navigator.popBackStack()
-                        navigator.openTab(Tab.NOTEBOOK)
+                        showFeedback(receipt)
                     }
                 }
             }
