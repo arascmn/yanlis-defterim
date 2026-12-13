@@ -109,7 +109,7 @@ fun TodayScreen(
                         if (due.isEmpty()) {
                             Icon(Icons.Default.Add, contentDescription = null, Modifier.padding(end = 6.dp))
                         }
-                        Text(if (due.isEmpty()) "Soru ekle" else "Tekrara başla")
+                        Text(if (due.isEmpty()) "Soru ekle" else "Kartları çalış")
                     }
                 }
             }
@@ -121,6 +121,7 @@ fun TodayScreen(
                 SummaryCard("Öğrenildi", learned, Modifier.weight(1f))
             }
         }
+        ReminderCard()
     }
 }
 

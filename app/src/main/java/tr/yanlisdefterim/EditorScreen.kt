@@ -1,8 +1,12 @@
 package tr.yanlisdefterim
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,14 +39,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 private data class EditorRecord(val loaded: Boolean, val question: Question?)
 
@@ -120,23 +124,19 @@ private fun QuestionEditor(
         }
     }
 
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) {
-            busy = true
-            actionError = null
-            scope.launch {
-                try {
-                    val imported = notebook.photos.import(uri)
-                    stagedPhoto?.let { old -> withContext(Dispatchers.IO) { notebook.photos.discard(old) } }
-                    stagedPhoto = imported
-                } catch (error: CancellationException) {
-                    throw error
-                } catch (_: Exception) {
-                    actionError = "Fotoğraf alınamadı. Açılabilen, 30 MB’tan küçük bir görsel seç."
-                } finally {
-                    busy = false
-                }
-            }
+    val context = LocalContext.current
+    var cameraOpen by rememberSaveable { mutableStateOf(false) }
+    var cameraDenied by rememberSaveable { mutableStateOf(false) }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraDenied = !granted
+        if (granted) cameraOpen = true
+    }
+
+    if (cameraOpen) {
+        CameraScreen(notebook.photos, onClose = { cameraOpen = false }) { name ->
+            stagedPhoto?.let(notebook.photos::discard)
+            stagedPhoto = name
+            cameraOpen = false
         }
     }
 
@@ -155,6 +155,50 @@ private fun QuestionEditor(
             Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Soru", style = MaterialTheme.typography.titleMedium)
+                    if (photo != null) QuestionPhoto(photo)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                cameraDenied = false
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                                    PackageManager.PERMISSION_GRANTED
+                                ) cameraOpen = true else cameraPermission.launch(Manifest.permission.CAMERA)
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text(if (photo == null) "Fotoğraf çek" else "Yeniden çek") }
+                        if (photo != null) {
+                            TextButton(
+                                onClick = {
+                                    stagedPhoto?.let(notebook.photos::discard)
+                                    stagedPhoto = null
+                                    keepPhoto = false
+                                },
+                                enabled = !busy,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Fotoğrafı kaldır") }
+                        }
+                    }
+                    if (cameraDenied) {
+                        FormError("Fotoğraf çekmek için kamera izni gerekiyor. İstersen soruyu yazabilirsin.")
+                        TextButton(onClick = {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                data = Uri.fromParts("package", context.packageName, null)
+                            })
+                        }) { Text("Kamera izni ayarları") }
+                    }
+                    FormField(prompt, { prompt = it }, "Soru metni", busy, attempted && needsPrompt, 3)
+                    if (attempted && needsPrompt) FormError("Soru metnini yaz veya fotoğraf çek.")
+                }
+            }
+
             Text("Ders ve konu", style = MaterialTheme.typography.titleMedium)
             Box {
                 OutlinedButton(
@@ -183,37 +227,6 @@ private fun QuestionEditor(
                             modifier = Modifier.heightIn(min = 48.dp),
                         )
                     }
-                }
-            }
-
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = MaterialTheme.colorScheme.surfaceContainer,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Soru", style = MaterialTheme.typography.titleMedium)
-                    if (photo != null) QuestionPhoto(photo)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                            enabled = !busy,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text(if (photo == null) "Fotoğraf seç" else "Fotoğrafı değiştir") }
-                        if (photo != null) {
-                            TextButton(
-                                onClick = {
-                                    stagedPhoto?.let(notebook.photos::discard)
-                                    stagedPhoto = null
-                                    keepPhoto = false
-                                },
-                                enabled = !busy,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            ) { Text("Fotoğrafı kaldır") }
-                        }
-                    }
-                    FormField(prompt, { prompt = it }, "Soru metni", busy, attempted && needsPrompt, 3)
-                    if (attempted && needsPrompt) FormError("Soru metnini yaz veya bir fotoğraf seç.")
                 }
             }
             FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy, attempted && correctAnswer.isBlank(), 2)

@@ -2,7 +2,6 @@ package tr.yanlisdefterim
 
 import android.app.Application
 import android.content.Context
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.room.Dao
 import androidx.room.Database
@@ -57,6 +56,9 @@ interface QuestionDao {
     @Query("SELECT * FROM questions ORDER BY id DESC")
     fun observeAll(): Flow<List<Question>>
 
+    @Query("SELECT COUNT(*) FROM questions WHERE dueDay <= :today")
+    suspend fun countDue(today: Long): Int
+
     @Query("SELECT * FROM questions WHERE id = :id")
     suspend fun find(id: Long): Question?
 
@@ -88,10 +90,10 @@ abstract class NotebookDatabase : RoomDatabase() {
 }
 
 class NotebookApplication : Application() {
-    val notebook by lazy {
-        val database = Room.databaseBuilder(this, NotebookDatabase::class.java, "notebook.db").build()
-        Notebook(database.questions(), QuestionPhotos(this))
+    private val database by lazy {
+        Room.databaseBuilder(this, NotebookDatabase::class.java, "notebook.db").build()
     }
+    val notebook by lazy { Notebook(database.questions(), QuestionPhotos(this)) }
 }
 
 class NotebookModel(application: Application) : AndroidViewModel(application) {
@@ -152,6 +154,8 @@ class Notebook(
 
     suspend fun find(id: Long): Question? = dao.find(id)
 
+    suspend fun countDue(): Int = dao.countDue(rules.today())
+
     suspend fun save(id: Long?, draft: Draft) = withContext(Dispatchers.IO + NonCancellable) {
         val existing = id?.let { dao.find(it) ?: throw IOException("Question missing") }
         val retainedPhoto = existing?.photoName?.takeIf { draft.keepPhoto && photos.saved(it).isFile }
@@ -195,7 +199,7 @@ class Notebook(
     }
 }
 
-class QuestionPhotos(private val context: Context) {
+class QuestionPhotos(context: Context) {
     private val savedDir = File(context.filesDir, "questions")
     private val stagedDir = File(context.cacheDir, "question-drafts")
 
@@ -203,31 +207,9 @@ class QuestionPhotos(private val context: Context) {
     fun staged(name: String) = File(stagedDir, name)
     fun discard(name: String) { staged(name).delete() }
 
-    suspend fun import(uri: Uri): String = withContext(Dispatchers.IO) {
-        stagedDir.mkdirs()
-        val name = UUID.randomUUID().toString()
-        val target = staged(name)
-        try {
-            val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("Photo missing")
-            stream.use { input ->
-                target.outputStream().use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var total = 0L
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > 30L * 1024 * 1024) throw IOException("Photo too large")
-                        output.write(buffer, 0, count)
-                    }
-                }
-            }
-            if (decodePhoto(target, 160) == null) throw IOException("Unreadable photo")
-            name
-        } catch (error: Exception) {
-            target.delete()
-            throw error
-        }
+    fun createCapture(): File {
+        if (!stagedDir.isDirectory && !stagedDir.mkdirs()) throw IOException("Capture folder unavailable")
+        return File.createTempFile("capture-", ".jpg", stagedDir)
     }
 
     fun publish(stagedName: String): String {
