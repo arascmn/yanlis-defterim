@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -34,7 +35,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -59,7 +63,6 @@ fun NotebookScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var subject by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf(Status.ALL) }
-    var showSubjects by remember { mutableStateOf(false) }
     val filtered = remember(entries, query, subject, status) {
         entries.filter { question ->
             (subject.isEmpty() || question.subject == subject) &&
@@ -94,26 +97,7 @@ fun NotebookScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box {
-                    FilterChip(
-                        selected = subject.isNotEmpty(),
-                        onClick = { showSubjects = true },
-                        label = { Text(if (subject.isEmpty()) "Tüm dersler" else Subject.labelFor(subject)) },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                    )
-                    DropdownMenu(expanded = showSubjects, onDismissRequest = { showSubjects = false }) {
-                        DropdownMenuItem(text = { Text("Tüm dersler") }, onClick = {
-                            subject = ""
-                            showSubjects = false
-                        })
-                        Subject.entries.forEach { item ->
-                            DropdownMenuItem(text = { Text(item.label) }, onClick = {
-                                subject = item.name
-                                showSubjects = false
-                            })
-                        }
-                    }
-                }
+                SubjectFilter(subject) { subject = it }
                 Status.entries.forEach { item ->
                     FilterChip(
                         selected = status == item,
@@ -134,37 +118,87 @@ fun NotebookScreen(
                 )
             }
         }
-        items(filtered, key = Question::id) { question ->
-            Surface(
-                onClick = { onOpen(question.id) },
-                shape = MaterialTheme.shapes.large,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-            ) {
-                ListItem(
-                    headlineContent = { Text(question.topic, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    overlineContent = { Text(Subject.labelFor(question.subject)) },
-                    supportingContent = {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            if (question.prompt.isNotBlank()) {
-                                Text(question.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            }
-                            Text(reviewStatus(question, today), color = MaterialTheme.colorScheme.primary)
-                        }
-                    },
-                    leadingContent = question.photoName?.let { name ->
-                        { QuestionPhoto(photos.saved(name), thumbnail = true, modifier = Modifier.size(56.dp)) }
-                    },
-                    trailingContent = {
-                        Icon(
-                            if (question.dueDay == null) Icons.Default.Check else Icons.Default.Refresh,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+        val grouped = filtered.groupBy(Question::subject)
+        val orderedSubjects = Subject.entries.map(Subject::name) + (grouped.keys - Subject.entries.map(Subject::name).toSet())
+        orderedSubjects.forEach { group ->
+            val questions = grouped[group].orEmpty()
+            if (questions.isNotEmpty()) {
+                item(key = "subject-$group") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            Subject.labelFor(group),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f).semantics { heading() },
                         )
-                    },
-                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                )
+                        Text("${questions.size} soru", style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                items(questions, key = Question::id) { question ->
+                    QuestionRow(question, photos, today, onOpen)
+                }
             }
         }
+    }
+}
+
+@Composable
+fun SubjectFilter(subject: String, onSubject: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(
+            selected = subject.isNotEmpty(),
+            onClick = { open = true },
+            label = { Text(if (subject.isEmpty()) "Tüm dersler" else Subject.labelFor(subject)) },
+            modifier = Modifier.heightIn(min = 48.dp),
+        )
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text("Tüm dersler") }, onClick = {
+                onSubject("")
+                open = false
+            })
+            Subject.entries.forEach { item ->
+                DropdownMenuItem(text = { Text(item.label) }, onClick = {
+                    onSubject(item.name)
+                    open = false
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestionRow(question: Question, photos: QuestionPhotos, today: Long, onOpen: (Long) -> Unit) {
+    Surface(
+        onClick = { onOpen(question.id) },
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        ListItem(
+            headlineContent = { Text(question.topic, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            supportingContent = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (question.prompt.isNotBlank()) {
+                        Text(question.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                    Text(reviewStatus(question, today), color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            leadingContent = question.photoName?.let { name ->
+                { QuestionPhoto(photos.saved(name), thumbnail = true, modifier = Modifier.size(56.dp)) }
+            },
+            trailingContent = {
+                Icon(
+                    if (question.dueDay == null) Icons.Default.Check else Icons.Default.Refresh,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            },
+            colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        )
     }
 }
 

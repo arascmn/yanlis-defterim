@@ -70,7 +70,7 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     TODAY("today", "Bugün", Icons.Default.Home),
     NOTEBOOK("notebook", "Defterim", Icons.AutoMirrored.Filled.List),
-    REVIEW("review", "Tekrar", Icons.Default.Refresh),
+    REVIEW("review", "Kartlar", Icons.Default.Refresh),
 }
 
 private fun NavController.openTab(tab: Tab) {
