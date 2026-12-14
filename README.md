@@ -23,7 +23,7 @@ Yanlış yaptığın soruları kaydet ve tekrar kartlarıyla çalış.
 
 ## APK ve yedekleme
 
-APK’yı indirmek için özel GitHub deposuna erişimi olan hesabınla giriş yap. Sürüm sayfasından imzalı test APK’sını indir.
+Sürüm sayfasından imzalı test APK’sını indir.
 
 **Yedekleme → Yedeği dışa aktar** ile sorularını, fotoğraflarını, tekrar ilerlemeni ve ödül ilerlemeni bir ZIP dosyasına kaydet. **Yedeği içe aktar** eksik kayıtları geri getirir ve mevcut kayıtları korur.
 
