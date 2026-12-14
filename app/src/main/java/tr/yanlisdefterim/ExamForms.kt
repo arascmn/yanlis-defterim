@@ -51,6 +51,11 @@ internal fun ExamResultForm(
 ) {
     val context = LocalContext.current
     var title by rememberSaveable { mutableStateOf(existing?.name.orEmpty()) }
+    var scoreText by rememberSaveable {
+        mutableStateOf(existing?.score?.toBigDecimal()?.stripTrailingZeros()?.toPlainString().orEmpty().replace('.', ','))
+    }
+    val score = parseExamScore(scoreText)
+    val invalidScore = scoreText.isNotBlank() && score == null
     var day by rememberSaveable { mutableStateOf(existing?.day ?: today) }
     var correct by rememberSaveable { mutableStateOf(ArrayList(template.sections.indices.map {
         existing?.answers?.get(it)?.correct?.toString().orEmpty()
@@ -75,7 +80,18 @@ internal fun ExamResultForm(
                 datePicker.maxDate = System.currentTimeMillis()
             }.show()
         }, enabled = !busy) { Text("Tarih · ${date.format(examDateFormat)}") }
-        Text("Boş bıraktığın sayılar 0 kabul edilir. Boş soru sayısı otomatik hesaplanır.")
+        OutlinedTextField(
+            scoreText,
+            { scoreText = it.take(12) },
+            label = { Text("Sonuç belgesindeki puan (isteğe bağlı)") },
+            supportingText = { Text(if (invalidScore) "0 ile 500 arasında bir puan gir." else "Örnek 425,75") },
+            singleLine = true,
+            enabled = !busy,
+            isError = invalidScore,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("Doğru veya yanlış alanı boşsa 0 sayılır. Boş soru sayısı otomatik hesaplanır.")
         template.sections.forEachIndexed { index, section ->
             val counts = answers[index]
             Text("${section.name} · ${section.questions} soru", style = MaterialTheme.typography.titleMedium)
@@ -95,9 +111,9 @@ internal fun ExamResultForm(
         }
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
         Button(
-            enabled = !busy && errors.none { it },
+            enabled = !busy && !invalidScore && errors.none { it },
             onClick = {
-                onSave(ExamResult(existing?.id ?: newBackupKey(), template, title.trim().ifBlank { template.name }, day, answers))
+                onSave(ExamResult(existing?.id ?: newBackupKey(), template, title.trim().ifBlank { template.name }, day, answers, score))
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Sonucu kaydet") }

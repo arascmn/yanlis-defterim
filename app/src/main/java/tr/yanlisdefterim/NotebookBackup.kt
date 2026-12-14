@@ -18,7 +18,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 private const val FORMAT = "yanlis-defterim"
-private const val BACKUP_VERSION = 3
+private const val BACKUP_VERSION = 4
 private const val MANIFEST = "notebook.json"
 private const val MANIFEST_LIMIT = 8L * 1024 * 1024
 private const val PHOTO_LIMIT = 32L * 1024 * 1024
@@ -57,9 +57,14 @@ class NotebookBackup(
                 val reviews = dao.reviewsForBackup().groupBy(ReviewEvent::questionId)
                 val examNotebook = exams.snapshot()
                 val hasExams = examNotebook.templates.isNotEmpty() || examNotebook.results.isNotEmpty()
+                val version = when {
+                    examNotebook.results.any { it.score != null } -> BACKUP_VERSION
+                    hasExams -> 3
+                    else -> 2
+                }
                 val manifest = JSONObject()
                     .put("format", FORMAT)
-                    .put("version", if (hasExams) BACKUP_VERSION else 2)
+                    .put("version", version)
                     .put("lifetimeSaves", dao.saveCount())
                     .put("reviewCredits", dao.reviewCredits())
                     .put("questions", JSONArray(questions.map { it.toJson(reviews[it.id].orEmpty()) }))

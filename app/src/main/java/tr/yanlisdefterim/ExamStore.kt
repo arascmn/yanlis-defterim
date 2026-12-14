@@ -51,6 +51,8 @@ internal fun JSONObject.toExamNotebook(): ExamNotebook {
     val results = getJSONArray("results").objects().map(JSONObject::toExamResult)
     check(templates.distinctBy(ExamTemplate::id).size == templates.size)
     check(results.distinctBy(ExamResult::id).size == results.size)
+    val knownTemplates = (builtInExamTemplates + templates).associateBy(ExamTemplate::id)
+    check(results.all { knownTemplates[it.template.id] == it.template })
     return ExamNotebook(templates, results)
 }
 
@@ -59,7 +61,12 @@ private fun JSONObject.toExamResult(): ExamResult {
     val answers = getJSONArray("answers").objects().map {
         ExamAnswers(it.examInt("correct"), it.examInt("wrong"))
     }
-    return ExamResult(getString("id"), template, getString("name"), examLong("day"), answers)
+    val score = if (isNull("score")) {
+        null
+    } else {
+        (get("score") as? Number)?.toDouble() ?: error("Expected numeric score")
+    }
+    return ExamResult(getString("id"), template, getString("name"), examLong("day"), answers, score)
 }
 
 private fun JSONObject.examLong(key: String): Long = when (val value = get(key)) {
@@ -85,4 +92,5 @@ private fun JSONObject.toExamTemplate() = ExamTemplate(
 
 private fun ExamResult.toJson() = JSONObject()
     .put("id", id).put("template", template.toJson()).put("name", name).put("day", day)
+    .apply { score?.let { put("score", it) } }
     .put("answers", JSONArray(answers.map { JSONObject().put("correct", it.correct).put("wrong", it.wrong) }))
