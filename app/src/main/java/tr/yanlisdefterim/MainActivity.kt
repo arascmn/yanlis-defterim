@@ -72,14 +72,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             val model: NotebookModel = viewModel()
             val appearance by model.appearance.value.collectAsStateWithLifecycle()
-            val dark = appearance.midnight || isSystemInDarkTheme()
+            val dark = appearance.theme == Reward.MIDNIGHT || isSystemInDarkTheme()
             SideEffect {
                 WindowCompat.getInsetsController(window, window.decorView).apply {
                     isAppearanceLightStatusBars = !dark
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            NotebookTheme(midnight = appearance.midnight) {
+            NotebookTheme(theme = appearance.theme) {
                 NotebookApp(model.notebook, appearance, model.appearance)
             }
         }
@@ -237,7 +237,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                     }
                 }
                 composable(Tab.REVIEW.route) {
-                    ReviewScreen(entries, notebook, currentDay.toEpochDay(), openEditor, appearance.gridPaper)
+                    ReviewScreen(entries, notebook, currentDay.toEpochDay(), openEditor, appearance.card)
                 }
                 composable("pending") {
                     NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->

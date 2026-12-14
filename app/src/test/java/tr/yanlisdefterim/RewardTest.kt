@@ -1,17 +1,27 @@
 package tr.yanlisdefterim
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RewardTest {
     @Test
-    fun unlocksCardDesignAtThreeSavesAndThemeAtTen() {
+    fun milestonesAreOrderedAndPreservePreviousUnlocks() {
+        assertEquals(listOf(1L, 3L, 5L, 7L, 10L, 15L), Reward.entries.map { it.threshold })
+        Reward.entries.forEach { assertEquals(it, Reward.next(it.threshold - 1)) }
+        assertNull(Reward.next(15))
         assertEquals(3L, Reward.GRID_PAPER.threshold)
         assertEquals(10L, Reward.MIDNIGHT.threshold)
-        assertEquals(Reward.GRID_PAPER, Reward.next(2))
-        assertEquals(Reward.MIDNIGHT, Reward.next(3))
-        assertEquals(Reward.MIDNIGHT, Reward.next(9))
-        assertNull(Reward.next(10))
+    }
+
+    @Test
+    fun oneCardDesignAndOneThemeCanBeAppliedTogether() {
+        val appearance = Appearance(card = Reward.DOT_PAPER, theme = Reward.MINT)
+        assertTrue(appearance.selected(Reward.DOT_PAPER))
+        assertTrue(appearance.selected(Reward.MINT))
+        assertFalse(appearance.selected(Reward.GRID_PAPER))
+        assertFalse(appearance.selected(Reward.MIDNIGHT))
     }
 }
