@@ -37,6 +37,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -48,7 +51,7 @@ import java.io.File
 import java.io.IOException
 
 @Composable
-fun CameraScreen(photos: QuestionPhotos, onClose: () -> Unit, onCaptured: (String) -> Unit) {
+fun CameraScreen(photos: QuestionPhotos, feedback: String?, onClose: () -> Unit, onCaptured: (String) -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val acceptCapture by rememberUpdatedState(onCaptured)
@@ -116,6 +119,15 @@ fun CameraScreen(photos: QuestionPhotos, onClose: () -> Unit, onCaptured: (Strin
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
+                        if (feedback != null) {
+                            Text(
+                                feedback,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
                         Text(
                             error ?: if (ready) "Soruyu çerçeveye al" else "Kamera hazırlanıyor",
                             textAlign = TextAlign.Center,

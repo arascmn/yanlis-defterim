@@ -47,7 +47,20 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+data class EditorOptions(
+    val startWithCamera: Boolean = false,
+    val initialSubject: String = "",
+    val captureFeedback: String? = null,
+    val nextPendingId: Long? = null,
+)
+
+sealed interface EditorContinuation {
+    data class Camera(val subject: String) : EditorContinuation
+    data class Pending(val id: Long) : EditorContinuation
+}
 
 private data class EditorRecord(val loaded: Boolean, val question: Question?)
 
@@ -56,9 +69,9 @@ fun EditorScreen(
     id: Long?,
     entries: List<Question>,
     notebook: Notebook,
-    startWithCamera: Boolean,
+    options: EditorOptions,
     onClose: () -> Unit,
-    onSaved: (SaveReceipt?) -> Unit,
+    onSaved: (SaveReceipt?, EditorContinuation?) -> Unit,
 ) {
     val record by produceState(EditorRecord(id == null, null), id) {
         if (id != null) value = EditorRecord(true, notebook.find(id))
@@ -75,7 +88,7 @@ fun EditorScreen(
         }
         return
     }
-    QuestionEditor(record.question, entries, notebook, startWithCamera, onClose, onSaved)
+    QuestionEditor(record.question, entries, notebook, options, onClose, onSaved)
 }
 
 @Composable
@@ -83,11 +96,14 @@ private fun QuestionEditor(
     existing: Question?,
     entries: List<Question>,
     notebook: Notebook,
-    startWithCamera: Boolean,
+    options: EditorOptions,
     onClose: () -> Unit,
-    onSaved: (SaveReceipt?) -> Unit,
+    onSaved: (SaveReceipt?, EditorContinuation?) -> Unit,
 ) {
-    var subject by rememberSaveable { mutableStateOf(existing?.subject.orEmpty()) }
+    val startingSubject = existing?.subject ?: options.initialSubject.takeIf { value ->
+        Subject.entries.any { it.name == value }
+    }.orEmpty()
+    var subject by rememberSaveable { mutableStateOf(startingSubject) }
     var topic by rememberSaveable { mutableStateOf(existing?.topic.orEmpty()) }
     var prompt by rememberSaveable { mutableStateOf(existing?.prompt.orEmpty()) }
     var correctAnswer by rememberSaveable { mutableStateOf(existing?.correctAnswer.orEmpty()) }
@@ -112,7 +128,7 @@ private fun QuestionEditor(
     val draft = Draft(subject, topic, prompt, correctAnswer, originalAnswer, source, reason, keepPhoto, stagedPhoto)
     val needsPrompt = prompt.isBlank() && photo?.isFile != true
     val finishingAnswer = existing?.hasAnswer == false
-    val dirty = subject != existing?.subject.orEmpty() || topic != existing?.topic.orEmpty() ||
+    val dirty = subject != startingSubject || topic != existing?.topic.orEmpty() ||
         prompt != existing?.prompt.orEmpty() || correctAnswer != existing?.correctAnswer.orEmpty() ||
         originalAnswer != existing?.originalAnswer.orEmpty() || source != existing?.source.orEmpty() ||
         reason != existing?.reason.orEmpty() || keepPhoto != (existing?.photoName != null) ||
@@ -149,18 +165,30 @@ private fun QuestionEditor(
     }
 
     var cameraLaunchHandled by rememberSaveable { mutableStateOf(false) }
-    LaunchedEffect(startWithCamera) {
-        if (startWithCamera && !cameraLaunchHandled) {
+    LaunchedEffect(options.startWithCamera) {
+        if (options.startWithCamera && !cameraLaunchHandled) {
             cameraLaunchHandled = true
             requestCamera()
         }
     }
 
+    var captureFeedback by rememberSaveable { mutableStateOf(options.captureFeedback) }
+    LaunchedEffect(cameraOpen, captureFeedback) {
+        if (cameraOpen && captureFeedback != null) {
+            delay(3300)
+            captureFeedback = null
+        }
+    }
+
     if (cameraOpen) {
-        CameraScreen(notebook.photos, onClose = { cameraOpen = false }) { name ->
+        CameraScreen(notebook.photos, feedback = captureFeedback, onClose = {
+            cameraOpen = false
+            captureFeedback = null
+        }) { name ->
             stagedPhoto?.let(notebook.photos::discard)
             stagedPhoto = name
             cameraOpen = false
+            captureFeedback = null
             if (subject.isBlank()) showSubjects = true
         }
     }
@@ -286,31 +314,58 @@ private fun QuestionEditor(
                 FormError(message)
             }
         }
-        Button(
-            onClick = {
-                attempted = true
-                if (!draft.validSubject || needsPrompt) {
-                    actionError = "Bir ders seç ve fotoğraf çek veya soruyu yaz."
-                } else {
-                    busy = true
-                    actionError = null
-                    scope.launch {
-                        try {
-                            val receipt = notebook.save(existing?.id, draft)
-                            onSaved(receipt)
-                        } catch (error: CancellationException) {
-                            throw error
-                        } catch (_: Exception) {
-                            actionError = "Soru kaydedilemedi. Bilgilerin burada, yeniden deneyebilirsin."
-                        } finally {
-                            busy = false
-                        }
-                    }
+        fun save(continuation: EditorContinuation? = null) {
+            if (busy) return
+            attempted = true
+            if (!draft.validSubject || needsPrompt) {
+                actionError = "Bir ders seç ve fotoğraf çek veya soruyu yaz."
+                return
+            }
+            busy = true
+            actionError = null
+            scope.launch {
+                try {
+                    val receipt = notebook.save(existing?.id, draft)
+                    onSaved(receipt, continuation)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    actionError = "Soru kaydedilemedi. Bilgilerin burada, yeniden deneyebilirsin."
+                } finally {
+                    busy = false
                 }
-            },
-            enabled = !busy,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp).heightIn(min = 48.dp),
-        ) { Text(if (busy) "Lütfen bekle" else "Kaydet") }
+            }
+        }
+
+        val continuation = when {
+            existing == null && stagedPhoto != null && draft.validSubject && !needsPrompt ->
+                EditorContinuation.Camera(subject)
+            finishingAnswer && correctAnswer.isNotBlank() && options.nextPendingId != null ->
+                EditorContinuation.Pending(options.nextPendingId)
+            else -> null
+        }
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Button(
+                onClick = { save() },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text(if (busy) "Lütfen bekle" else "Kaydet") }
+            if (continuation != null) {
+                OutlinedButton(
+                    onClick = { save(continuation) },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                ) {
+                    Text(when (continuation) {
+                        is EditorContinuation.Camera -> "Kaydet ve aynı derse fotoğraf çek"
+                        is EditorContinuation.Pending -> "Kaydet ve sıradaki soruya geç"
+                    })
+                }
+            }
+        }
     }
 
     if (confirmDiscard) {
