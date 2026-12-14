@@ -8,6 +8,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -54,7 +55,10 @@ class NotebookBackupTest {
         } finally {
             bitmap.recycle()
         }
-        source.notebook.save(null, draft(photo = cameraFile.name).copy(prompt = ""))
+        source.notebook.save(null, draft(photo = cameraFile.name).copy(
+            prompt = "", hint = "Gölgeyi düşün", explanation = "Işık doğrusal yayılır",
+            nextStep = "Bir ışın çiz", mistakeType = MistakeType.CONCEPT.name,
+        ))
         val original = source.notebook.questions.first().single()
         assertTrue(source.notebook.review(original, ReviewResult.SOLVED))
         val reviewed = requireNotNull(source.notebook.find(original.id))
@@ -68,7 +72,13 @@ class NotebookBackupTest {
         assertEquals(reviewed.correctAnswer, restored.correctAnswer)
         assertEquals(reviewed.dueDay, restored.dueDay)
         assertEquals(reviewed.streak, restored.streak)
+        assertEquals(reviewed.hint, restored.hint)
+        assertEquals(reviewed.explanation, restored.explanation)
+        assertEquals(reviewed.nextStep, restored.nextStep)
+        assertEquals(reviewed.mistakeType, restored.mistakeType)
         assertEquals(1L, destination.notebook.saveCount.first())
+        assertEquals(1L, destination.notebook.reviewCredits.first())
+        assertEquals(source.notebook.reviews.first().single().key, destination.notebook.reviews.first().single().key)
         val restoredFile = destination.notebook.photos.saved(requireNotNull(restored.photoName))
         assertArrayEquals(archivedPhoto, restoredFile.readBytes())
 
@@ -125,6 +135,77 @@ class NotebookBackupTest {
 
         assertFalse(result.isSuccess)
         assertEquals(before, target.notebook.questions.first())
+    }
+
+    @Test
+    fun importsVersionOneArchiveWithEmptyStudyNotesAndHistory() = runBlocking {
+        val target = notebook("legacy")
+        val manifest = JSONObject("""
+            {
+                "format":"yanlis-defterim","version":1,"lifetimeSaves":1,
+                "questions":[{
+                    "key":"abcdef0123456789abcdef0123456789","subject":"MATEMATIK","topic":"Toplama",
+                    "prompt":"2 + 2","answer":"4","originalAnswer":"","source":"","reason":"İşlem hatası",
+                    "photo":false,"dueDay":20799,"streak":2
+                }]
+            }
+        """.trimIndent())
+        val bytes = ByteArrayOutputStream()
+        ZipOutputStream(bytes).use { zip ->
+            zip.putNextEntry(ZipEntry("notebook.json"))
+            zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
+            zip.closeEntry()
+        }
+        assertEquals(ImportResult(1, 0, 0), target.backup.importFrom { bytes.toByteArray().inputStream() })
+        val restored = target.notebook.questions.first().single()
+        assertEquals(20799L, restored.dueDay)
+        assertEquals(2, restored.streak)
+        assertEquals("İşlem hatası", restored.reason)
+        assertEquals("", restored.hint)
+        assertEquals(0L, target.notebook.reviewCredits.first())
+        assertTrue(target.notebook.reviews.first().isEmpty())
+    }
+
+    @Test
+    fun previewAndCleanRestorePreserveOneHundredQuestionsAndTheirPhotosAndHistory() = runBlocking {
+        val source = notebook("hundred-source")
+        val destination = notebook("hundred-clean")
+        val bitmap = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        try {
+            repeat(100) { index ->
+                val photo = source.notebook.photos.createCapture()
+                bitmap.eraseColor(0xff000000.toInt() or index)
+                photo.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+                source.notebook.save(null, draft(photo.name).copy(topic = "Konu $index", prompt = "Soru $index"))
+            }
+        } finally {
+            bitmap.recycle()
+        }
+        val originals = source.notebook.questions.first()
+        originals.forEach { assertTrue(source.notebook.review(it, ReviewResult.SOLVED)) }
+        val reviewed = source.notebook.questions.first().associateBy(Question::backupKey)
+        val archive = ByteArrayOutputStream()
+        assertEquals(100, source.backup.exportTo { archive })
+        val prepared = destination.backup.prepareImport { archive.toByteArray().inputStream() }
+        try {
+            assertEquals(ImportResult(100, 0, 0), prepared.preview)
+            assertTrue(destination.notebook.questions.first().isEmpty())
+            assertEquals(prepared.preview, destination.backup.applyImport(prepared))
+        } finally {
+            prepared.close()
+        }
+        val imported = destination.notebook.questions.first()
+        assertEquals(100, imported.size)
+        assertEquals(100, destination.notebook.reviews.first().size)
+        assertEquals(source.notebook.reviews.first().map(ReviewEvent::key).toSet(),
+            destination.notebook.reviews.first().map(ReviewEvent::key).toSet())
+        imported.forEach { card ->
+            val original = reviewed.getValue(card.backupKey)
+            assertEquals(original.dueDay, card.dueDay)
+            assertEquals(original.streak, card.streak)
+            assertArrayEquals(source.notebook.photos.saved(requireNotNull(original.photoName)).readBytes(),
+                destination.notebook.photos.saved(requireNotNull(card.photoName)).readBytes())
+        }
     }
 
     private fun notebook(folder: String): Fixture {

@@ -39,9 +39,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -61,6 +63,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.LocalDate
@@ -89,12 +92,12 @@ class MainActivity : ComponentActivity() {
 private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
     TODAY("today", "Bugün", Icons.Default.Home),
     NOTEBOOK("notebook", "Defterim", Icons.AutoMirrored.Filled.List),
-    REVIEW("review", "Kartlar", Icons.Default.Refresh),
+    REVIEW("review", "Tekrar", Icons.Default.Refresh),
 }
 
 private fun saveMessage(receipt: SaveReceipt?): String {
     if (receipt == null) return "Soru güncellendi"
-    val reward = Reward.entries.firstOrNull { it.threshold == receipt.saves }
+    val reward = Reward.entries.firstOrNull { !it.forReviews && it.threshold == receipt.saves }
     val next = Reward.next(receipt.saves)
     return when {
         reward != null -> "Soru kaydedildi · ${reward.label} açıldı!"
@@ -121,17 +124,59 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
         }
     }
     val entries by notebook.questions.collectAsStateWithLifecycle(initialValue = null)
+    val reviews by notebook.reviews.collectAsStateWithLifecycle(initialValue = emptyList())
     val saves by notebook.saveCount.collectAsStateWithLifecycle(initialValue = null)
+    val credits by notebook.reviewCredits.collectAsStateWithLifecycle(initialValue = 0L)
+    val quiet by settings.quietCelebrations.collectAsStateWithLifecycle()
     val navigator = rememberNavController()
     val feedback = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val checkpoint by notebook.activeReview.collectAsStateWithLifecycle(initialValue = null)
+    val reviewRun = checkpoint?.run
+    val lastReview = checkpoint?.lastRating
+    var reviewBusy by remember { mutableStateOf(false) }
+    var reviewError by remember { mutableStateOf<String?>(null) }
+
+    fun changeReview(action: suspend () -> Unit) {
+        if (reviewBusy) return
+        reviewBusy = true
+        reviewError = null
+        scope.launch {
+            try {
+                action()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                reviewError = "Değişiklik kaydedilemedi. Yeniden dene."
+            } finally {
+                reviewBusy = false
+            }
+        }
+    }
+
+    fun startReview(cards: List<Question>, length: Int, practice: Boolean = false) {
+        if (cards.isEmpty()) return
+        changeReview {
+            notebook.saveReview(ReviewCheckpoint(ReviewRun(cards.take(length).map(Question::id), practice = practice)))
+            navigator.openTab(Tab.REVIEW)
+        }
+    }
+
+    val canResumeReview = reviewRun?.let { run ->
+        !run.ended && entries?.any { card ->
+            card.id in run.remaining && card.hasAnswer &&
+                (run.practice || (card.dueDay != null && card.dueDay <= currentDay.toEpochDay()))
+        } == true
+    } == true
     val openAppearance = { navigator.navigate("appearance") { launchSingleTop = true } }
     fun showFeedback(receipt: SaveReceipt?) {
         scope.launch {
             feedback.currentSnackbarData?.dismiss()
-            val reward = receipt?.let { saved -> Reward.entries.firstOrNull { it.threshold == saved.saves } }
+            val reward = receipt?.takeUnless { quiet }?.let { saved ->
+                Reward.entries.firstOrNull { !it.forReviews && it.threshold == saved.saves }
+            }
             val result = feedback.showSnackbar(
-                message = saveMessage(receipt),
+                message = if (quiet && receipt != null) "Soru kaydedildi" else saveMessage(receipt),
                 actionLabel = if (reward == null) null else "Gör",
                 duration = if (reward == null) SnackbarDuration.Short else SnackbarDuration.Long,
             )
@@ -167,6 +212,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         Text(activeTab?.label ?: when (route) {
                             "pending" -> "Cevap bekleyenler"
                             "appearance" -> "Görünümler"
+                            "study" -> "Çalışma özeti"
                             "backup" -> "Yedekleme"
                             else -> if (current?.arguments?.getLong("id") == 0L) "Soru ekle" else "Soruyu düzenle"
                         })
@@ -225,10 +271,18 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                 composable(Tab.TODAY.route) {
                     TodayScreen(
                         entries, currentDay, openEditor, onCamera = openCamera,
-                        onReview = { navigator.openTab(Tab.REVIEW) },
+                        onReview = { length ->
+                            startReview(dueQuestions(entries.orEmpty(), currentDay.toEpochDay()), length)
+                        },
                         onPending = { navigator.navigate("pending") { launchSingleTop = true } },
                         saves = saves,
+                        credits = credits,
                         onAppearance = openAppearance,
+                        hasPhotoDraft = notebook.photos.recoverDraft() != null,
+                        onStudy = { navigator.navigate("study") { launchSingleTop = true } },
+                        resumeReview = if (canResumeReview) {
+                            { navigator.openTab(Tab.REVIEW) }
+                        } else null,
                     )
                 }
                 composable(Tab.NOTEBOOK.route) {
@@ -237,7 +291,75 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                     }
                 }
                 composable(Tab.REVIEW.route) {
-                    ReviewScreen(entries, notebook, currentDay.toEpochDay(), openEditor, appearance.card)
+                    ReviewScreen(
+                        entries = entries,
+                        notebook = notebook,
+                        today = currentDay.toEpochDay(),
+                        run = reviewRun,
+                        reviews = reviews,
+                        busy = reviewBusy,
+                        error = reviewError,
+                        canUndo = lastReview != null ||
+                            (reviewRun?.practice == true && reviewRun?.lastRatedId != null),
+                        onStart = { cards, length -> startReview(cards, length) },
+                        onRate = { question, result, correction ->
+                            val run = reviewRun
+                            if (run != null && question.id in run.remaining) {
+                                changeReview {
+                                    if (run.practice) {
+                                        notebook.saveReview(ReviewCheckpoint(run.advance(question.id, result)))
+                                    } else {
+                                        val receipt = notebook.rate(question, result, run.advance(question.id, result), correction)
+                                        if (receipt == null) {
+                                            reviewError = "Kart değişti. Sırayı kontrol et ve yeniden dene."
+                                        } else {
+                                            if (!quiet && receipt.unlockedReward) {
+                                                scope.launch {
+                                                    feedback.showSnackbar("Cornell kartı açıldı!")
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onUndo = {
+                            val receipt = lastReview
+                            val run = reviewRun
+                            val practiceId = run?.takeIf(ReviewRun::practice)?.lastRatedId
+                            if (run != null && practiceId != null) {
+                                changeReview { notebook.saveReview(ReviewCheckpoint(run.undo(practiceId))) }
+                            } else if (receipt != null && run != null) {
+                                changeReview {
+                                    if (!notebook.undoReview(receipt, run.undo(receipt.id))) {
+                                        notebook.saveReview(ReviewCheckpoint(run))
+                                        reviewError = "Kart değiştiği için değerlendirme geri alınamadı."
+                                    }
+                                }
+                            }
+                        },
+                        onExit = { navigator.openTab(Tab.TODAY) },
+                        onReset = { changeReview { notebook.saveReview(null) } },
+                        onRetry = { cards -> startReview(cards, cards.size, practice = true) },
+                        onEnd = {
+                            checkpoint?.let { active ->
+                                changeReview { notebook.saveReview(active.copy(run = active.run.copy(ended = true))) }
+                            }
+                        },
+                        onAdd = openEditor,
+                        onEdit = { id -> navigator.navigate("editor/$id") { launchSingleTop = true } },
+                        cardDesign = appearance.card?.takeIf { it.unlocked(saves ?: 0, credits) },
+                    )
+                }
+                composable("study") {
+                    StudyScreen(
+                        entries, reviews, currentDay.toEpochDay(),
+                        onOpen = { id -> navigator.navigate("editor/$id") { launchSingleTop = true } },
+                        onPractice = { cards -> startReview(cards, cards.size, practice = true) },
+                        resumeReview = if (canResumeReview) {
+                            { navigator.openTab(Tab.REVIEW) }
+                        } else null,
+                    )
                 }
                 composable("pending") {
                     NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->
@@ -249,7 +371,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                     BackupScreen(model)
                 }
                 composable("appearance") {
-                    AppearanceScreen(saves, appearance, settings)
+                    AppearanceScreen(saves, appearance, settings, credits)
                 }
                 composable(
                     "editor/{id}?camera={camera}&subject={subject}&saves={saves}&pending={pending}",
@@ -277,14 +399,17 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                     val id = args.getLong("id").takeIf { it > 0 }
                     val nextPendingId = if (args.getBoolean("pending")) {
                         val pendingSubject = entries?.firstOrNull { it.id == id }?.subject
-                        entries?.firstOrNull { it.id != id && it.subject == pendingSubject && !it.hasAnswer }?.id
+                        val remaining = entries.orEmpty().filter { it.id != id && !it.hasAnswer }
+                        (remaining.firstOrNull { it.subject == pendingSubject } ?: remaining.firstOrNull())?.id
                     } else {
                         null
                     }
                     val options = EditorOptions(
                         startWithCamera = args.getBoolean("camera"),
                         initialSubject = args.getString("subject").orEmpty(),
-                        captureFeedback = args.getLong("saves").takeIf { it > 0 }?.let { saveMessage(SaveReceipt(it)) },
+                        captureFeedback = args.getLong("saves").takeIf { it > 0 }?.let {
+                            if (quiet) "Soru kaydedildi" else saveMessage(SaveReceipt(it))
+                        },
                         nextPendingId = nextPendingId,
                     )
                     EditorScreen(id, entries.orEmpty(), notebook, options, closeEditor) { receipt, continuation ->

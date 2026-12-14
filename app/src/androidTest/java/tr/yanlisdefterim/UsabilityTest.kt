@@ -60,7 +60,25 @@ class UsabilityTest {
             val entry = question(2, "Yalnızca arka yüzde")
             compose.setContent {
                 NotebookTheme {
-                    ReviewScreen(listOf(entry), notebook, entry.dueDay!!, {}, cardDesign = Reward.GRID_PAPER)
+                    ReviewScreen(
+                        entries = listOf(entry),
+                        notebook = notebook,
+                        today = entry.dueDay!!,
+                        run = ReviewRun(listOf(entry.id)),
+                        busy = false,
+                        error = null,
+                        canUndo = false,
+                        onStart = { _, _ -> },
+                        onRate = { _, _, _ -> },
+                        onUndo = {},
+                        onExit = {},
+                        onReset = {},
+                        onRetry = {},
+                        onEnd = {},
+                        onAdd = {},
+                        onEdit = {},
+                        cardDesign = Reward.GRID_PAPER,
+                    )
                 }
             }
 
@@ -68,7 +86,8 @@ class UsabilityTest {
             compose.onNodeWithText("Yalnızca arka yüzde").assertDoesNotExist()
             compose.onNodeWithText("Kartı çevir").assertHasClickAction().performClick()
             compose.onNodeWithText("Yalnızca arka yüzde").assertExists()
-            compose.onNodeWithText("Soruyu göster").assertHasClickAction().performClick()
+            compose.onNodeWithText("Bir örnek soru").assertExists()
+            compose.onNodeWithText("Cevabı gizle").assertHasClickAction().performClick()
             compose.onNodeWithText("Yalnızca arka yüzde").assertDoesNotExist()
         } finally {
             database.close()

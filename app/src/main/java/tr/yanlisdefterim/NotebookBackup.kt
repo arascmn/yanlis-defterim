@@ -18,6 +18,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 private const val FORMAT = "yanlis-defterim"
+private const val BACKUP_VERSION = 2
 private const val MANIFEST = "notebook.json"
 private const val MANIFEST_LIMIT = 8L * 1024 * 1024
 private const val PHOTO_LIMIT = 32L * 1024 * 1024
@@ -28,6 +29,10 @@ class BackupException(val reason: Reason) : IOException(reason.name) {
 }
 
 data class ImportResult(val added: Int, val kept: Int, val photosRecovered: Int)
+
+class PreparedImport internal constructor(internal val file: File, val preview: ImportResult) {
+    fun close() { file.delete() }
+}
 
 class NotebookBackup(
     private val database: NotebookDatabase,
@@ -42,11 +47,13 @@ class NotebookBackup(
         try {
             val rows = database.withTransaction {
                 val questions = dao.allForBackup()
+                val reviews = dao.reviewsForBackup().groupBy(ReviewEvent::questionId)
                 val manifest = JSONObject()
                     .put("format", FORMAT)
-                    .put("version", 1)
+                    .put("version", BACKUP_VERSION)
                     .put("lifetimeSaves", dao.saveCount())
-                    .put("questions", JSONArray(questions.map(Question::toJson)))
+                    .put("reviewCredits", dao.reviewCredits())
+                    .put("questions", JSONArray(questions.map { it.toJson(reviews[it.id].orEmpty()) }))
                     .toString().toByteArray(Charsets.UTF_8)
                 if (manifest.size > MANIFEST_LIMIT) throw BackupException(BackupException.Reason.FILE_TOO_LARGE)
                 ZipOutputStream(temporary.outputStream().buffered()).use { zip ->
@@ -75,7 +82,16 @@ class NotebookBackup(
         }
     }
 
-    suspend fun importFrom(openSource: () -> InputStream): ImportResult = withContext(Dispatchers.IO) {
+    suspend fun importFrom(openSource: () -> InputStream): ImportResult {
+        val prepared = prepareImport(openSource)
+        return try {
+            applyImport(prepared)
+        } finally {
+            prepared.close()
+        }
+    }
+
+    suspend fun prepareImport(openSource: () -> InputStream): PreparedImport = withContext(Dispatchers.IO) {
         val job = coroutineContext
         val temporary = File.createTempFile("notebook-import-", ".zip", cacheDir)
         try {
@@ -84,12 +100,30 @@ class NotebookBackup(
                     input.copyWithLimit(output, cacheDir.usableSpace) { job.ensureActive() }
                 }
             }
-            val parsed = readArchive(temporary)
-            withContext(NonCancellable) { restore(parsed) }
-        } finally {
+            val archive = readArchive(temporary)
+            ZipFile(temporary).use { zip ->
+                archive.questions.filter(QuestionFromArchive::hasPhoto).forEach { record ->
+                    job.ensureActive()
+                    withValidatedPhoto(zip, record.question.backupKey) {}
+                }
+            }
+            val preview = database.withTransaction {
+                val existing = dao.allForBackup().associateBy(Question::backupKey)
+                val kept = archive.questions.count { it.question.backupKey in existing }
+                val repaired = archive.questions.count { record ->
+                    existing[record.question.backupKey]?.let { shouldRestorePhoto(record, it) } == true
+                }
+                ImportResult(archive.questions.size - kept, kept, repaired)
+            }
+            PreparedImport(temporary, preview)
+        } catch (error: Exception) {
             temporary.delete()
+            throw error
         }
     }
+
+    suspend fun applyImport(prepared: PreparedImport): ImportResult =
+        withContext(Dispatchers.IO + NonCancellable) { restore(readArchive(prepared.file)) }
 
     private fun readArchive(file: File): Archive {
         try {
@@ -106,18 +140,22 @@ class NotebookBackup(
                 }
                 check(json.getString("format") == FORMAT)
                 val version = json.exactLong("version")
-                if (version > 1) throw BackupException(BackupException.Reason.NEWER_FORMAT)
-                check(version == 1L)
+                if (version > BACKUP_VERSION) throw BackupException(BackupException.Reason.NEWER_FORMAT)
+                check(version in 1L..BACKUP_VERSION.toLong())
                 val saves = json.exactLong("lifetimeSaves")
+                val credits = if (version >= 2) json.exactLong("reviewCredits") else 0L
+                check(credits in 0L..Int.MAX_VALUE.toLong())
                 val questions = json.getJSONArray("questions").let { rows ->
-                    List(rows.length()) { QuestionFromArchive.read(rows.getJSONObject(it)) }
+                    List(rows.length()) { QuestionFromArchive.read(rows.getJSONObject(it), version) }
                 }
                 check(saves in questions.size.toLong()..Int.MAX_VALUE.toLong())
                 check(questions.map { it.question.backupKey }.toSet().size == questions.size)
+                val eventKeys = questions.flatMap { it.reviews.map(ReviewEvent::key) }
+                check(eventKeys.toSet().size == eventKeys.size)
                 val expected = questions.filter { it.hasPhoto }.map { photoEntry(it.question.backupKey) }.toSet()
                 check(names.toSet() == expected + MANIFEST)
                 check(expected.all { name -> zip.getEntry(name).size in 1..PHOTO_LIMIT })
-                return Archive(file, questions, saves)
+                return Archive(file, questions, saves, credits)
             }
         } catch (error: BackupException) {
             throw error
@@ -139,11 +177,11 @@ class NotebookBackup(
                     val existing = dao.findByBackupKey(question.backupKey)
                     if (existing == null) {
                         val photo = if (record.hasPhoto) copyPhoto(zip, question.backupKey, copied) else null
-                        dao.insert(question.copy(photoName = photo))
+                        val id = dao.insert(question.copy(photoName = photo))
+                        record.reviews.forEach { dao.insertReview(it.copy(questionId = id)) }
                         added++
                     } else {
-                        val missingPhoto = existing.photoName?.let { !photos.saved(it).isFile } == true
-                        if (record.hasPhoto && (missingPhoto || (existing.photoName == null && existing.prompt.isBlank()))) {
+                        if (shouldRestorePhoto(record, existing)) {
                             val restored = copyPhoto(zip, question.backupKey, copied)
                             dao.restorePhoto(existing.id, restored)
                             repaired++
@@ -153,6 +191,7 @@ class NotebookBackup(
                 }
                 dao.initializeSaveCount()
                 dao.preserveSaveCount(maxOf(archive.saves, dao.questionCount()))
+                dao.preserveReviewCredits(maxOf(archive.credits, dao.solvedReviewCount()))
                 ImportResult(added, kept, repaired)
             }
         } catch (error: Exception) {
@@ -163,28 +202,49 @@ class NotebookBackup(
         }
     }
 
-    private fun copyPhoto(zip: ZipFile, key: String, copied: MutableList<String>): String {
+    private fun shouldRestorePhoto(record: QuestionFromArchive, existing: Question): Boolean {
+        val missingPhoto = existing.photoName?.let { !photos.saved(it).isFile } ?: existing.prompt.isBlank()
+        return record.hasPhoto && missingPhoto
+    }
+
+    private fun copyPhoto(zip: ZipFile, key: String, copied: MutableList<String>): String =
+        withValidatedPhoto(zip, key) { temporary ->
+            temporary.inputStream().use(photos::publish).also(copied::add)
+        }
+
+    private fun <T> withValidatedPhoto(zip: ZipFile, key: String, use: (File) -> T): T {
         val entry = zip.getEntry(photoEntry(key))
         val temporary = File.createTempFile("notebook-photo-", ".tmp", cacheDir)
         try {
             val crc = zip.getInputStream(entry).use { input ->
                 temporary.outputStream().use { output -> input.copyWithLimit(output, PHOTO_LIMIT) }
             }
-            if (crc != entry.crc || temporary.length() != entry.size || decodePhoto(temporary, 128) == null) {
+            if (crc != entry.crc || temporary.length() != entry.size) {
                 throw BackupException(BackupException.Reason.INVALID_ARCHIVE)
             }
-            return temporary.inputStream().use(photos::publish).also(copied::add)
+            val bitmap = decodePhoto(temporary, 128) ?: throw BackupException(BackupException.Reason.INVALID_ARCHIVE)
+            bitmap.recycle()
+            return use(temporary)
         } finally {
             temporary.delete()
         }
     }
 }
 
-private data class Archive(val file: File, val questions: List<QuestionFromArchive>, val saves: Long)
+private data class Archive(
+    val file: File,
+    val questions: List<QuestionFromArchive>,
+    val saves: Long,
+    val credits: Long,
+)
 
-private data class QuestionFromArchive(val question: Question, val hasPhoto: Boolean) {
+private data class QuestionFromArchive(
+    val question: Question,
+    val hasPhoto: Boolean,
+    val reviews: List<ReviewEvent>,
+) {
     companion object {
-        fun read(json: JSONObject): QuestionFromArchive {
+        fun read(json: JSONObject, version: Long): QuestionFromArchive {
             val key = json.getString("key")
             val subject = json.getString("subject")
             val prompt = json.getString("prompt")
@@ -209,8 +269,22 @@ private data class QuestionFromArchive(val question: Question, val hasPhoto: Boo
                     dueDay = day,
                     streak = streak.toInt(),
                     backupKey = key,
+                    hint = if (version >= 2) json.getString("hint") else "",
+                    explanation = if (version >= 2) json.getString("explanation") else "",
+                    nextStep = if (version >= 2) json.getString("nextStep") else "",
+                    mistakeType = if (version >= 2) json.getString("mistakeType") else "",
                 ),
                 hasPhoto = photo,
+                reviews = if (version < 2) emptyList() else json.getJSONArray("reviews").let { events ->
+                    List(events.length()) { index ->
+                        val event = events.getJSONObject(index)
+                        val eventKey = event.getString("key")
+                        val eventDay = event.exactLong("day").also(LocalDate::ofEpochDay)
+                        val result = event.getString("result")
+                        check(eventKey.matches(questionKey) && ReviewResult.entries.any { it.name == result })
+                        ReviewEvent(eventKey, 0, eventDay, result)
+                    }
+                },
             )
         }
     }
@@ -222,7 +296,7 @@ private fun JSONObject.exactLong(key: String): Long = when (val value = get(key)
     else -> error("Expected integer")
 }
 
-private fun Question.toJson() = JSONObject()
+private fun Question.toJson(reviews: List<ReviewEvent>) = JSONObject()
     .put("key", backupKey)
     .put("subject", subject)
     .put("topic", topic)
@@ -231,9 +305,16 @@ private fun Question.toJson() = JSONObject()
     .put("originalAnswer", originalAnswer)
     .put("source", source)
     .put("reason", reason)
+    .put("hint", hint)
+    .put("explanation", explanation)
+    .put("nextStep", nextStep)
+    .put("mistakeType", mistakeType)
     .put("photo", photoName != null)
     .put("dueDay", dueDay ?: JSONObject.NULL)
     .put("streak", streak)
+    .put("reviews", JSONArray(reviews.map { event ->
+        JSONObject().put("key", event.key).put("day", event.day).put("result", event.result)
+    }))
 
 private fun photoEntry(key: String) = "photos/$key"
 

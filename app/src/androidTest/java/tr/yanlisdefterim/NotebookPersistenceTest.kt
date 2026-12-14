@@ -2,7 +2,9 @@ package tr.yanlisdefterim
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.graphics.Color
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -48,6 +50,8 @@ class NotebookPersistenceTest {
         val storage = object : ContextWrapper(context) {
             override fun getFilesDir(): File = File(root, "files").apply { mkdirs() }
             override fun getCacheDir(): File = File(root, "cache").apply { mkdirs() }
+            override fun getSharedPreferences(key: String, mode: Int): SharedPreferences =
+                context.getSharedPreferences("${name}_$key", mode)
         }
         photos = QuestionPhotos(storage)
         openDatabase()
@@ -57,6 +61,7 @@ class NotebookPersistenceTest {
     fun tearDown() {
         database.close()
         context.deleteDatabase(name)
+        context.getSharedPreferences("${name}_capture-draft", Context.MODE_PRIVATE).edit().clear().commit()
         root.deleteRecursively()
     }
 
@@ -159,7 +164,7 @@ class NotebookPersistenceTest {
             old.execSQL("""
                 INSERT INTO questions (subject, topic, prompt, correctAnswer, originalAnswer, source, reason, photoName, dueDay, streak)
                 VALUES ('MATEMATIK', 'Eski soru', '2 + 2', '4', '', '', '', ?, ?, 2)
-            """.trimIndent(), arrayOf(photo, rules.today() + 7))
+            """.trimIndent(), arrayOf<Any>(photo, rules.today() + 7))
             old.version = 1
         }
 
@@ -173,9 +178,136 @@ class NotebookPersistenceTest {
         assertNotNull(decodePhoto(photos.saved(requireNotNull(migrated.photoName)), 64))
     }
 
+    @Test
+    fun undoOfThirdSuccessRestoresScheduleAndRemovesStudyCreditAndHistory() = runBlocking {
+        notebook.save(null, draft().copy(prompt = "7 + 2"))
+        val question = notebook.questions.first().single()
+        database.questions().update(question.copy(streak = 2))
+        val due = requireNotNull(notebook.find(question.id))
+        val receipt = requireNotNull(notebook.rate(due, ReviewResult.SOLVED))
+        val learned = requireNotNull(notebook.find(question.id))
+        assertNull(learned.dueDay)
+        assertEquals(1L, notebook.reviewCredits.first())
+        assertEquals(ReviewResult.SOLVED.name, notebook.reviews.first().single().result)
+
+        assertTrue(notebook.undoReview(receipt))
+        assertFalse(notebook.undoReview(receipt))
+        assertEquals(due, notebook.find(question.id))
+        assertEquals(0L, notebook.reviewCredits.first())
+        assertTrue(notebook.reviews.first().isEmpty())
+
+        assertTrue(notebook.review(due, ReviewResult.SOLVED))
+        assertFalse(notebook.undoReview(receipt))
+        assertTrue(notebook.returnToReview(requireNotNull(notebook.find(question.id))))
+        val returned = requireNotNull(notebook.find(question.id))
+        assertEquals(0, returned.streak)
+        assertEquals(rules.today(), returned.dueDay)
+    }
+
+    @Test
+    fun undoDoesNotOverwriteAnEditedAnswer() = runBlocking {
+        val draft = draft().copy(prompt = "7 + 2")
+        notebook.save(null, draft)
+        val question = notebook.questions.first().single()
+        val receipt = requireNotNull(notebook.rate(question, ReviewResult.AGAIN))
+        notebook.save(question.id, draft.copy(correctAnswer = "9, çünkü 7 + 2 = 9"))
+        assertFalse(notebook.undoReview(receipt))
+        assertEquals(rules.today() + 1, notebook.find(question.id)?.dueDay)
+        assertEquals(1, notebook.reviews.first().size)
+    }
+
+    @Test
+    fun cropsAndMasksACopyWithoutModifyingTheSavedPhoto() = runBlocking {
+        val capture = photos.createCapture()
+        val image = Bitmap.createBitmap(40, 30, Bitmap.Config.ARGB_8888)
+        image.eraseColor(Color.WHITE)
+        try {
+            capture.outputStream().use { assertTrue(image.compress(Bitmap.CompressFormat.JPEG, 95, it)) }
+        } finally {
+            image.recycle()
+        }
+        notebook.save(null, draft(capture.name))
+        val card = notebook.questions.first().single()
+        val source = photos.saved(requireNotNull(card.photoName))
+        val original = source.readBytes()
+
+        val cropped = photos.stageEdit(source, PhotoEdit(PhotoEditMode.CROP, 0.25f..0.75f, 0f..1f))
+        val crop = requireNotNull(decodePhoto(photos.staged(cropped), 100, software = true))
+        assertEquals(20, crop.width)
+        assertEquals(30, crop.height)
+        crop.recycle()
+
+        val covered = photos.stageEdit(source, PhotoEdit(PhotoEditMode.COVER, 0.1f..0.9f, 0.1f..0.9f))
+        val mask = requireNotNull(decodePhoto(photos.staged(covered), 100, software = true))
+        assertTrue(Color.red(mask.getPixel(20, 15)) < 16)
+        assertTrue(Color.red(mask.getPixel(0, 0)) > 230)
+        mask.recycle()
+        assertTrue(original.contentEquals(source.readBytes()))
+
+        notebook.save(card.id, draft(covered))
+        val updatedName = requireNotNull(notebook.find(card.id)?.photoName)
+        assertTrue(photos.saved(updatedName).exists())
+        assertFalse(source.exists())
+    }
+
+    @Test
+    fun fivePhotoSavesRecoverOneDraftAndDoNotDuplicateACaptureAfterRetry() = runBlocking {
+        val captured = testPicture()
+        val interrupted = draft(captured.name).copy(correctAnswer = "", nextStep = "Bir şema çiz", keepPhoto = false)
+        val original = captured.readBytes()
+        photos.rememberDraft(interrupted)
+        database.close()
+        openDatabase()
+        assertEquals(interrupted, photos.recoverDraft())
+        notebook.save(null, requireNotNull(photos.recoverDraft()))
+        assertNull(photos.recoverDraft())
+        captured.writeBytes(original)
+        notebook.save(null, interrupted)
+
+        repeat(4) {
+            notebook.save(null, draft(testPicture().name).copy(correctAnswer = ""))
+        }
+        val entries = notebook.questions.first()
+        assertEquals(5, entries.size)
+        assertEquals(setOf(Subject.MATEMATIK.name), entries.map(Question::subject).toSet())
+        assertTrue(entries.all { it.photoName != null && !it.hasAnswer })
+        assertEquals(5L, notebook.saveCount.first())
+    }
+
+    @Test
+    fun reviewProgressAndUndoSurviveClosingTheDatabaseWithoutDuplicateRatings() = runBlocking {
+        repeat(5) { notebook.save(null, draft().copy(prompt = "Soru $it")) }
+        val cards = dueQuestions(notebook.questions.first(), rules.today())
+        val initial = ReviewRun(cards.map(Question::id))
+        val first = cards.first()
+        val advanced = initial.advance(first.id, ReviewResult.AGAIN)
+        notebook.saveReview(ReviewCheckpoint(initial))
+        assertNotNull(notebook.rate(first, ReviewResult.AGAIN, advanced,
+            ReviewCorrection(MistakeType.READING, "Verilenleri işaretle")))
+
+        database.close()
+        openDatabase()
+        val restored = requireNotNull(notebook.activeReview.first())
+        assertEquals(advanced, restored.run)
+        assertNull(notebook.rate(first, ReviewResult.AGAIN, advanced))
+        assertEquals(1, notebook.reviews.first().size)
+        assertEquals("Verilenleri işaretle", notebook.find(first.id)?.nextStep)
+        val receipt = requireNotNull(restored.lastRating)
+        assertTrue(notebook.undoReview(receipt, restored.run.undo(first.id)))
+        assertFalse(notebook.undoReview(receipt, initial))
+        var run = requireNotNull(notebook.activeReview.first()).run
+        for (question in cards) {
+            run = run.advance(question.id, ReviewResult.SOLVED)
+            assertNotNull(notebook.rate(question, ReviewResult.SOLVED, run))
+        }
+        assertEquals(5, requireNotNull(notebook.activeReview.first()).run.reviewed)
+        assertTrue(requireNotNull(notebook.activeReview.first()).run.remaining.isEmpty())
+        assertEquals(5, notebook.reviews.first().size)
+    }
+
     private fun openDatabase() {
         database = Room.databaseBuilder(context, NotebookDatabase::class.java, name)
-            .addMigrations(notebookMigration1To2, notebookMigration2To3)
+            .addMigrations(notebookMigration1To2, notebookMigration2To3, notebookMigration3To4, notebookMigration4To5)
             .build()
         notebook = Notebook(database, photos, rules)
     }
