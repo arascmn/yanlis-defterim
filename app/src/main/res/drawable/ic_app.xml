@@ -2,7 +2,7 @@
     android:width="48dp" android:height="48dp"
     android:viewportWidth="48" android:viewportHeight="48">
     <path android:fillColor="#414D98"
-        android:pathData="M24,1 A23,23 0,1 1,24 47 A23,23 0,1 1,24 1" />
+        android:pathData="M9,2 H39 Q46,2 46,9 V39 Q46,46 39,46 H9 Q2,46 2,39 V9 Q2,2 9,2 Z" />
     <path android:fillColor="#F9E9C9"
         android:pathData="M14,11 H34 V37 H15 Q12,37 12,34 V14 Q12,11 14,11 Z" />
     <path android:strokeColor="#414D98" android:strokeWidth="2.4"
