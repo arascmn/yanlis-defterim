@@ -92,6 +92,8 @@ class BackupModel(application: Application) : AndroidViewModel(application) {
         buildString {
             append("${result.added} soru eklendi, ${result.kept} mevcut soru korundu.")
             if (result.photosRecovered > 0) append(" ${result.photosRecovered} fotoğraf geri getirildi.")
+            if (result.examResultsAdded > 0) append(" ${result.examResultsAdded} deneme eklendi.")
+            if (result.examTemplatesAdded > 0) append(" ${result.examTemplatesAdded} şablon eklendi.")
         }
     }
 
@@ -134,7 +136,13 @@ fun BackupScreen(model: BackupModel) {
         AlertDialog(
             onDismissRequest = model::cancelPreview,
             title = { Text("İçe aktarma önizlemesi") },
-            text = { Text("${preview.added} yeni soru · ${preview.kept} kayıt korunacak · ${preview.photosRecovered} fotoğraf onarılacak") },
+            text = {
+                Text(buildString {
+                    append("${preview.added} yeni soru · ${preview.kept} kayıt korunacak · ${preview.photosRecovered} fotoğraf onarılacak")
+                    if (preview.examResultsAdded > 0) append("\n${preview.examResultsAdded} deneme eklenecek.")
+                    if (preview.examTemplatesAdded > 0) append("\n${preview.examTemplatesAdded} şablon eklenecek.")
+                })
+            },
             confirmButton = { TextButton(onClick = { model.confirmImport() }) { Text("İçe aktar") } },
             dismissButton = { TextButton(onClick = model::cancelPreview) { Text("Vazgeç") } },
         )
@@ -145,7 +153,7 @@ fun BackupScreen(model: BackupModel) {
     ) {
         Text("Defter yedeği", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Güncellemeden önce sorularını, fotoğraflarını, tekrar ilerlemeni ve kazandığın ödülleri bir ZIP dosyasına kaydet.",
+            "Güncellemeden önce sorularını, fotoğraflarını, denemelerini, tekrar ilerlemeni ve kazandığın ödülleri bir ZIP dosyasına kaydet.",
             style = MaterialTheme.typography.bodyLarge,
         )
         Button(

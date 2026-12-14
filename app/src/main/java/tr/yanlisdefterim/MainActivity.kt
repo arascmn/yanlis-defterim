@@ -93,6 +93,7 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     TODAY("today", "Bugün", Icons.Default.Home),
     NOTEBOOK("notebook", "Defterim", Icons.AutoMirrored.Filled.List),
     REVIEW("review", "Tekrar", Icons.Default.Refresh),
+    EXAMS("exams", "Deneme", Icons.AutoMirrored.Filled.List),
 }
 
 private fun saveMessage(receipt: SaveReceipt?): String {
@@ -350,6 +351,10 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         onEdit = { id -> navigator.navigate("editor/$id") { launchSingleTop = true } },
                         cardDesign = appearance.card?.takeIf { it.unlocked(saves ?: 0, credits) },
                     )
+                }
+                composable(Tab.EXAMS.route) {
+                    val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as NotebookApplication
+                    ExamScreen(app.exams, currentDay.toEpochDay())
                 }
                 composable("study") {
                     StudyScreen(

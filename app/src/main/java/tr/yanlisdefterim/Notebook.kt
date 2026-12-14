@@ -105,6 +105,15 @@ interface QuestionDao {
     @Query("SELECT payload FROM local_state WHERE name = :name")
     fun observeLocalState(name: String): Flow<String?>
 
+    @Query("SELECT * FROM local_state WHERE name LIKE 'exam:%' ORDER BY rowid")
+    fun observeExamState(): Flow<List<LocalState>>
+
+    @Query("SELECT * FROM local_state WHERE name LIKE 'exam:%' ORDER BY rowid")
+    suspend fun readExamState(): List<LocalState>
+
+    @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
+    suspend fun insertLocalState(state: LocalState)
+
     @Upsert
     suspend fun writeLocalState(state: LocalState)
 
@@ -255,6 +264,7 @@ class NotebookApplication : Application() {
     }
     private val photos by lazy { QuestionPhotos(this) }
     val notebook by lazy { Notebook(database, photos) }
+    internal val exams by lazy { ExamStore(database) }
     val backup by lazy { NotebookBackup(database, photos, cacheDir) }
     val appearance by lazy { AppearanceSettings(this) }
 }
