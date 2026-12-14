@@ -20,6 +20,7 @@ import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -166,6 +167,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         Text(activeTab?.label ?: when (route) {
                             "pending" -> "Cevap bekleyenler"
                             "appearance" -> "Görünümler"
+                            "backup" -> "Yedekleme"
                             else -> if (current?.arguments?.getLong("id") == 0L) "Soru ekle" else "Soruyu düzenle"
                         })
                     }
@@ -174,6 +176,13 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                     if (activeTab == null) {
                         IconButton(onClick = { backDispatcher?.onBackPressed() }) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Geri")
+                        }
+                    }
+                },
+                actions = {
+                    if (activeTab == Tab.TODAY || activeTab == Tab.NOTEBOOK) {
+                        IconButton(onClick = { navigator.navigate("backup") { launchSingleTop = true } }) {
+                            Icon(Icons.Default.Settings, contentDescription = "Yedekleme")
                         }
                     }
                 },
@@ -234,6 +243,10 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                     NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->
                         navigator.navigate("editor/$id?pending=true") { launchSingleTop = true }
                     }
+                }
+                composable("backup") {
+                    val model: BackupModel = viewModel()
+                    BackupScreen(model)
                 }
                 composable("appearance") {
                     AppearanceScreen(saves, appearance, settings)

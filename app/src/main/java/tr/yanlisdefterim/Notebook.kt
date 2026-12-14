@@ -3,9 +3,11 @@ package tr.yanlisdefterim
 import android.app.Application
 import android.content.Context
 import androidx.lifecycle.AndroidViewModel
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
@@ -21,6 +23,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.time.Clock
 import java.time.LocalDate
 import java.util.Locale
@@ -39,7 +42,7 @@ enum class Subject(val label: String) {
     }
 }
 
-@Entity(tableName = "questions")
+@Entity(tableName = "questions", indices = [Index(value = ["backupKey"], unique = true)])
 data class Question(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     val subject: String,
@@ -52,6 +55,7 @@ data class Question(
     val photoName: String?,
     val dueDay: Long?,
     val streak: Int = 0,
+    @ColumnInfo(defaultValue = "''") val backupKey: String = newBackupKey(),
 ) {
     val hasAnswer: Boolean get() = correctAnswer.isNotBlank()
     val title: String get() = topic.ifBlank {
@@ -62,10 +66,27 @@ data class Question(
 @Entity(tableName = "reward_progress")
 data class RewardProgress(@PrimaryKey val id: Int, val saves: Long)
 
+internal fun newBackupKey(): String = UUID.randomUUID().toString().replace("-", "")
+
 @Dao
 interface QuestionDao {
     @Query("SELECT * FROM questions ORDER BY id DESC")
     fun observeAll(): Flow<List<Question>>
+
+    @Query("SELECT * FROM questions ORDER BY id")
+    suspend fun allForBackup(): List<Question>
+
+    @Query("SELECT * FROM questions WHERE backupKey = :key")
+    suspend fun findByBackupKey(key: String): Question?
+
+    @Query("UPDATE questions SET photoName = :photo WHERE id = :id")
+    suspend fun restorePhoto(id: Long, photo: String)
+
+    @Query("UPDATE reward_progress SET saves = MAX(saves, :minimum) WHERE id = 1")
+    suspend fun preserveSaveCount(minimum: Long)
+
+    @Query("SELECT COUNT(*) FROM questions")
+    suspend fun questionCount(): Long
 
     @Query("SELECT COUNT(*) FROM questions WHERE dueDay <= :today AND trim(correctAnswer) <> ''")
     suspend fun countDue(today: Long): Int
@@ -73,7 +94,7 @@ interface QuestionDao {
     @Query("SELECT COALESCE((SELECT saves FROM reward_progress WHERE id = 1), 0)")
     fun observeSaveCount(): Flow<Long>
 
-    @Query("SELECT saves FROM reward_progress WHERE id = 1")
+    @Query("SELECT COALESCE((SELECT saves FROM reward_progress WHERE id = 1), 0)")
     suspend fun saveCount(): Long
 
     @Query("INSERT OR IGNORE INTO reward_progress (id, saves) VALUES (1, 0)")
@@ -107,7 +128,7 @@ interface QuestionDao {
     ): Int
 }
 
-@Database(entities = [Question::class, RewardProgress::class], version = 2, exportSchema = true)
+@Database(entities = [Question::class, RewardProgress::class], version = 3, exportSchema = true)
 abstract class NotebookDatabase : RoomDatabase() {
     abstract fun questions(): QuestionDao
 }
@@ -119,13 +140,23 @@ internal val notebookMigration1To2 = object : Migration(1, 2) {
     }
 }
 
+internal val notebookMigration2To3 = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE questions ADD COLUMN backupKey TEXT NOT NULL DEFAULT ''")
+        db.execSQL("UPDATE questions SET backupKey = lower(hex(randomblob(16)))")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_questions_backupKey ON questions (backupKey)")
+    }
+}
+
 class NotebookApplication : Application() {
     private val database by lazy {
         Room.databaseBuilder(this, NotebookDatabase::class.java, "notebook.db")
-            .addMigrations(notebookMigration1To2)
+            .addMigrations(notebookMigration1To2, notebookMigration2To3)
             .build()
     }
-    val notebook by lazy { Notebook(database, QuestionPhotos(this)) }
+    private val photos by lazy { QuestionPhotos(this) }
+    val notebook by lazy { Notebook(database, photos) }
+    val backup by lazy { NotebookBackup(database, photos, cacheDir) }
     val appearance by lazy { AppearanceSettings(this) }
 }
 
@@ -224,6 +255,7 @@ class Notebook(
                         else -> rules.today()
                     },
                     streak = if (answer.isNotEmpty() && existingAnswer) existing?.streak ?: 0 else 0,
+                    backupKey = existing?.backupKey ?: newBackupKey(),
                 )
                 val receipt = if (existing == null) {
                     dao.insert(record)
@@ -275,12 +307,14 @@ class QuestionPhotos(context: Context) {
         return File.createTempFile("capture-", ".jpg", stagedDir)
     }
 
-    fun publish(stagedName: String): String {
+    fun publish(stagedName: String): String = staged(stagedName).inputStream().use(::publish)
+
+    fun publish(input: InputStream): String {
         savedDir.mkdirs()
         val name = UUID.randomUUID().toString()
         val target = saved(name)
         try {
-            staged(stagedName).copyTo(target)
+            target.outputStream().use { input.copyTo(it) }
             return name
         } catch (error: IOException) {
             target.delete()
