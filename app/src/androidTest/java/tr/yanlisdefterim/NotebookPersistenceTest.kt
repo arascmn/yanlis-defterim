@@ -175,7 +175,7 @@ class NotebookPersistenceTest {
 
     private fun openDatabase() {
         database = Room.databaseBuilder(context, NotebookDatabase::class.java, name)
-            .addMigrations(notebookMigration1To2)
+            .addMigrations(notebookMigration1To2, notebookMigration2To3)
             .build()
         notebook = Notebook(database, photos, rules)
     }
