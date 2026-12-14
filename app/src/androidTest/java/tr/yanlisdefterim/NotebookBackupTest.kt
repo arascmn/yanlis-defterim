@@ -213,29 +213,31 @@ class NotebookBackupTest {
         val source = notebook("exam-source")
         val destination = notebook("exam-target")
         val template = ExamTemplate("custom", "Okul denemesi", 3, listOf(ExamSection("Fen", 20)))
-        val result = ExamResult("attempt", template, "Ocak denemesi", 20820, listOf(ExamAnswers(11, 6)))
+        val result = ExamResult("attempt", template, "Ocak denemesi", 20820, listOf(ExamAnswers(11, 6)), 386.25)
+        val unscored = result.copy(id = "older", name = "Eski deneme", score = null)
         source.exams.addTemplate(template)
         source.exams.save(result)
+        source.exams.save(unscored)
         val output = ByteArrayOutputStream()
         source.backup.exportTo { output }
         val bytes = output.toByteArray()
 
         val prepared = destination.backup.prepareImport { bytes.inputStream() }
         try {
-            assertEquals(ImportResult(0, 0, 0, 1, 1), prepared.preview)
+            assertEquals(ImportResult(0, 0, 0, 2, 1), prepared.preview)
             assertTrue(destination.exams.snapshot().results.isEmpty())
             assertEquals(prepared.preview, destination.backup.applyImport(prepared))
         } finally {
             prepared.close()
         }
         assertEquals(listOf(template), destination.exams.snapshot().templates)
-        assertEquals(listOf(result), destination.exams.snapshot().results)
+        assertEquals(listOf(result, unscored), destination.exams.snapshot().results)
 
         destination.exams.save(result.copy(name = "Düzenlenen deneme"))
         assertEquals(ImportResult(0, 0, 0), destination.backup.importFrom { bytes.inputStream() })
-        assertEquals("Düzenlenen deneme", destination.exams.snapshot().results.single().name)
+        assertEquals("Düzenlenen deneme", destination.exams.snapshot().results.first { it.id == result.id }.name)
         destination.exams.delete(result.id)
-        assertTrue(destination.exams.snapshot().results.isEmpty())
+        assertEquals(listOf(unscored), destination.exams.snapshot().results)
     }
 
     private fun notebook(folder: String): Fixture {

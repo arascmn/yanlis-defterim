@@ -33,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
     val template = templates.firstOrNull { it.id == selected } ?: builtInExamTemplates.first()
     val series = remember(data.results, template) { examSeries(data.results, template) }
     val insight = remember(series) { summarizeExams(series) }
+    val scoreHistory = remember(series) { series.filter { it.score != null }.takeLast(8) }
 
     fun change(operation: suspend () -> Unit) {
         if (busy) return
@@ -121,7 +123,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
         }
         if (insight == null) {
             item {
-                EmptyPanel("Henüz deneme yok", "İlk sonucu eklediğinde net ve yanlış grafikleri ile özet burada görünür.")
+                EmptyPanel("Henüz deneme yok", "İlk sonucu eklediğinde net grafiği ve özet burada görünür. Puan girersen puan grafiği de oluşur.")
             }
         } else {
             item {
@@ -137,13 +139,16 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                 }
             }
             item { ExamChart("Net grafiği", series.takeLast(8).map(ExamResult::net), ::formatNet) }
-            item { ExamChart("Yanlış grafiği", series.takeLast(8).map { it.wrong.toDouble() }) { it.toInt().toString() } }
+            item { ExamScoreChart(scoreHistory) }
             item { ExamHeading("Geçmiş denemeler") }
             items(series.asReversed(), key = ExamResult::id) { result ->
                 ListItem(
                     headlineContent = { Text(result.name) },
                     supportingContent = {
-                        Text("${LocalDate.ofEpochDay(result.day).format(examDateFormat)} · ${formatNet(result.net)} net · ${result.wrong} yanlış")
+                        Text(buildString {
+                            append("${LocalDate.ofEpochDay(result.day).format(examDateFormat)} · ${formatNet(result.net)} net · ${result.wrong} yanlış")
+                            result.score?.let { append(" · ${formatNet(it)} puan") }
+                        })
                     },
                     trailingContent = {
                         TextButton(onClick = { detailId = result.id }) { Text("Aç") }
@@ -180,6 +185,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                 LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     item {
                         Text("${formatNet(result.net)} net · ${result.correct} doğru · ${result.wrong} yanlış · ${result.blank} boş")
+                        result.score?.let { Text("${formatNet(it)} puan") }
                     }
                     items(result.template.sections.zip(result.answers)) { (section, answers) ->
                         Column {
@@ -199,6 +205,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
             dismissButton = {
                 TextButton(onClick = {
                     detailId = null
+                    error = null
                     deleteId = result.id
                 }) { Text("Sil") }
             },
@@ -208,7 +215,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
         AlertDialog(
             onDismissRequest = { if (!busy) deleteId = null },
             title = { Text("Deneme sonucu silinsin mi?") },
-            text = { Text("Bu deneme geçmişten ve grafiklerden kaldırılacak.") },
+            text = { Text(error ?: "Bu deneme geçmişten ve grafiklerden kaldırılacak.") },
             confirmButton = {
                 TextButton(enabled = !busy, onClick = {
                     change {
@@ -217,7 +224,12 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                     }
                 }) { Text("Sil") }
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { deleteId = null }) { Text("Vazgeç") } },
+            dismissButton = {
+                TextButton(enabled = !busy, onClick = {
+                    deleteId = null
+                    error = null
+                }) { Text("Vazgeç") }
+            },
         )
     }
 }
@@ -225,6 +237,40 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
 @Composable
 private fun ExamHeading(title: String) {
     Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+private fun ExamScoreChart(results: List<ExamResult>) {
+    val fill = MaterialTheme.colorScheme.primary
+    val grid = MaterialTheme.colorScheme.outlineVariant
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExamHeading("Puan grafiği")
+            if (results.isEmpty()) {
+                Text("Grafiği oluşturmak için bir denemenin sonuç belgesindeki puanı ekle.")
+            } else {
+                Text("Puan ölçeği 0–500 · Puan girilen son ${results.size} deneme",
+                    style = MaterialTheme.typography.bodySmall)
+                Canvas(Modifier.fillMaxWidth().height(112.dp)) {
+                    val slot = size.width / results.size
+                    val width = minOf(slot * .6f, 44.dp.toPx())
+                    for (fraction in listOf(0f, .5f, 1f)) {
+                        val y = size.height * fraction
+                        drawLine(grid, Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
+                    }
+                    results.forEachIndexed { index, result ->
+                        val barHeight = (requireNotNull(result.score) / 500 * size.height).toFloat()
+                        drawRect(fill, Offset(slot * (index + .5f) - width / 2, size.height - barHeight),
+                            Size(width, barHeight))
+                    }
+                }
+                results.forEach { result ->
+                    Text("${LocalDate.ofEpochDay(result.day).format(examDateFormat)} · ${result.name} · ${formatNet(requireNotNull(result.score))} puan",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
 }
 
 @Composable

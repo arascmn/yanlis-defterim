@@ -53,11 +53,13 @@ internal data class ExamResult(
     val name: String,
     val day: Long,
     val answers: List<ExamAnswers>,
+    val score: Double? = null,
 ) {
     init {
         require(id.isNotBlank() && name.isNotBlank() && name.length <= 80)
         require(answers.size == template.sections.size)
         require(answers.zip(template.sections).all { (counts, section) -> counts.fits(section) })
+        require(score == null || score in 0.0..500.0)
         LocalDate.ofEpochDay(day)
     }
 
@@ -79,6 +81,13 @@ internal data class ExamNotebook(
 
 internal fun examSeries(results: List<ExamResult>, template: ExamTemplate): List<ExamResult> =
     results.filter { it.template == template }.sortedBy(ExamResult::day)
+
+private val enteredScore = Regex("[0-9]{1,3}(?:[,.][0-9]{1,5})?")
+
+internal fun parseExamScore(input: String): Double? {
+    val value = input.trim()
+    return value.takeIf(enteredScore::matches)?.replace(',', '.')?.toDoubleOrNull()?.takeIf { it in 0.0..500.0 }
+}
 
 internal fun formatNet(value: Double): String {
     val formatted = String.format(Locale.forLanguageTag("tr-TR"), "%.2f", value)
