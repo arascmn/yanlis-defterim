@@ -212,7 +212,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         Text(activeTab?.label ?: when (route) {
                             "pending" -> "Cevap bekleyenler"
                             "appearance" -> "Görünümler"
-                            "study" -> "Çalışma özeti"
+                            "study" -> "Genel Bakış"
                             "backup" -> "Yedekleme"
                             else -> if (current?.arguments?.getLong("id") == 0L) "Soru ekle" else "Soruyu düzenle"
                         })

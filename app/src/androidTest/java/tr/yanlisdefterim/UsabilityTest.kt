@@ -94,6 +94,32 @@ class UsabilityTest {
         }
     }
 
+    @Test
+    fun overviewStartsPracticeForTheRecommendedTopic() {
+        val today = LocalDate.of(2026, 12, 14).toEpochDay()
+        val planned = AtomicBoolean()
+        val geometry = question(1, "90°").copy(topic = "Geometri")
+        val other = question(2, "4")
+        val miss = ReviewEvent("miss", geometry.id, today - 1, ReviewResult.AGAIN.name)
+        compose.setContent {
+            NotebookTheme {
+                StudyScreen(
+                    entries = listOf(other, geometry),
+                    reviews = listOf(miss),
+                    today = today,
+                    onOpen = {},
+                    onPractice = { planned.set(it == listOf(geometry)) },
+                    resumeReview = null,
+                )
+            }
+        }
+
+        compose.enableAccessibilityChecks()
+        compose.onNodeWithText("Bugünün çalışma planı").assertExists()
+        compose.onNodeWithText("Geometri konusunu çalış").assertHasClickAction().performClick()
+        assertTrue(planned.get())
+    }
+
     private fun question(id: Long, answer: String) = Question(
         id = id,
         subject = Subject.MATEMATIK.name,

@@ -11,6 +11,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -18,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ListItem
@@ -27,6 +29,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -62,6 +65,7 @@ fun StudyScreen(
     var noteIds by rememberSaveable { mutableStateOf(arrayListOf<Long>()) }
     var mixedTopics by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val context = LocalContext.current
+    val dailyPlan = remember(entries, reviews, today) { dailyStudyPlan(entries, reviews, today) }
     val cards = entries.filter { subject.isEmpty() || it.subject == subject }
     val answered = cards.filter(Question::hasAnswer)
     val byId = cards.associateBy(Question::id)
@@ -83,6 +87,9 @@ fun StudyScreen(
         contentPadding = PaddingValues(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item {
+            DailyStudyPlanCard(dailyPlan, onOpen, onPractice, resumeReview)
+        }
         item {
             SubjectFilter(subject) { subject = it }
         }
@@ -252,6 +259,64 @@ fun StudyScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun DailyStudyPlanCard(
+    plan: List<DailyStudyBlock>,
+    onOpen: (Long) -> Unit,
+    onPractice: (List<Question>) -> Unit,
+    resumeReview: (() -> Unit)?,
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            StudyHeading("Bugünün çalışma planı")
+            if (plan.isEmpty()) {
+                Text("İlk yanlış sorunu kaydettiğinde burada sana özel bir plan oluşacak.")
+            } else {
+                Text("Yaklaşık ${plan.sumOf(DailyStudyBlock::minutes)} dakika")
+                Text("Konular, kayıtlı yanlışların ve son 30 gündeki tekrar sonuçlarına göre sıralanır.")
+                if (resumeReview != null) {
+                    Button(onClick = resumeReview) { Text("Oturuma devam et") }
+                }
+                plan.forEachIndexed { index, block ->
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        StudyHeading("${index + 1}. ${block.topic.label}")
+                        Text("${Subject.labelFor(block.topic.subject)} · yaklaşık ${block.minutes} dk")
+                        Text("${block.topic.cards.size} kayıtlı yanlış · son 30 günde ${block.recentMisses} zorlanma")
+                        if (block.cards.isEmpty()) {
+                            Text("Önce bir soruyu çöz ve doğru cevabını ekle.")
+                            OutlinedButton(onClick = { onOpen(block.topic.cards.first().id) }) {
+                                Text("Cevap ekle")
+                            }
+                        } else {
+                            Text("${block.cards.size} kartı yeniden çöz. Son 2 dakikada neyi farklı yapacağını not et.")
+                            block.focus?.let { focus ->
+                                Text(when (focus) {
+                                    MistakeType.CONCEPT -> "Başlamadan önce kullanacağın kuralı kendi cümlenle açıkla."
+                                    MistakeType.READING -> "Soruda verilenleri ve isteneni ayrı ayrı işaretle."
+                                    MistakeType.CALCULATION -> "Çözümden sonra işlemleri bir kez kontrol et."
+                                    MistakeType.TIME -> "Her karta ayırdığın süreyi not et. Takıldığın adımı belirle."
+                                    MistakeType.GUESS -> "Cevabı seçmeden önce nedenini bir cümleyle açıkla."
+                                })
+                            }
+                            OutlinedButton(
+                                onClick = { onPractice(block.cards) },
+                                enabled = resumeReview == null,
+                            ) {
+                                val label = if (block.topic.cards.first().topic.isBlank()) {
+                                    "${Subject.labelFor(block.topic.subject)} sorularını çalış"
+                                } else {
+                                    "${block.topic.label} konusunu çalış"
+                                }
+                                Text(label)
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
