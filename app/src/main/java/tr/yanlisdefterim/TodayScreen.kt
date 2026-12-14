@@ -46,10 +46,14 @@ fun TodayScreen(
     today: LocalDate,
     onAdd: () -> Unit,
     onCamera: () -> Unit,
-    onReview: () -> Unit,
+    onReview: (Int) -> Unit,
     onPending: () -> Unit,
     saves: Long?,
     onAppearance: () -> Unit,
+    resumeReview: (() -> Unit)? = null,
+    onStudy: (() -> Unit)? = null,
+    credits: Long = 0,
+    hasPhotoDraft: Boolean = false,
 ) {
     if (entries == null) {
         LoadingPage()
@@ -110,19 +114,20 @@ fun TodayScreen(
                         },
                         style = MaterialTheme.typography.bodyLarge,
                     )
-                    if (due.isNotEmpty()) {
-                        Button(
-                            onClick = onReview,
-                            modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text("Kartları çalış") }
+                    if (resumeReview != null) {
+                        Button(onClick = resumeReview, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Oturuma devam et")
+                        }
+                    } else if (due.isNotEmpty()) {
+                        ReviewChoices(due.size, onReview)
                     }
                     if (due.isEmpty()) {
-                        QuickAddActions(onCamera, onAdd)
+                        QuickAddActions(onCamera, onAdd, hasPhotoDraft)
                     }
                 }
             }
         }
-        if (due.isNotEmpty()) QuickAddActions(onCamera, onAdd)
+        if (due.isNotEmpty()) QuickAddActions(onCamera, onAdd, hasPhotoDraft)
         if (pending > 0) {
             Surface(
                 onClick = onPending,
@@ -143,20 +148,25 @@ fun TodayScreen(
                 SummaryCard("Kayıtlı soru", entries.size, Modifier.weight(1f))
                 SummaryCard("Öğrenildi", learned, Modifier.weight(1f))
             }
+            if (onStudy != null) {
+                OutlinedButton(onClick = onStudy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Çalışma özeti ve sınav provası")
+                }
+            }
         }
-        saves?.let { RewardProgressCard(it, onAppearance) }
+        saves?.let { RewardProgressCard(it, onAppearance, credits) }
         ReminderCard()
     }
 }
 
 @Composable
-private fun QuickAddActions(onCamera: () -> Unit, onWrite: () -> Unit) {
+private fun QuickAddActions(onCamera: () -> Unit, onWrite: () -> Unit, hasPhotoDraft: Boolean) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedButton(onClick = onCamera, modifier = Modifier.heightIn(min = 48.dp)) {
             Icon(Icons.Default.Add, contentDescription = null, Modifier.padding(end = 6.dp))
-            Text("Fotoğrafla ekle")
+            Text(if (hasPhotoDraft) "Fotoğraf taslağına dön" else "Fotoğrafla ekle")
         }
-        TextButton(onClick = onWrite, modifier = Modifier.heightIn(min = 48.dp)) {
+        if (!hasPhotoDraft) TextButton(onClick = onWrite, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Soru yaz")
         }
     }

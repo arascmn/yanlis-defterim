@@ -9,8 +9,10 @@ import org.junit.Test
 class RewardTest {
     @Test
     fun milestonesAreOrderedAndPreservePreviousUnlocks() {
-        assertEquals(listOf(1L, 3L, 5L, 7L, 10L, 15L), Reward.entries.map { it.threshold })
-        Reward.entries.forEach { assertEquals(it, Reward.next(it.threshold - 1)) }
+        assertEquals(listOf(1L, 3L, 5L, 7L, 10L, 15L), Reward.entries.filterNot(Reward::forReviews).map { it.threshold })
+        Reward.entries.filterNot(Reward::forReviews).forEach { assertEquals(it, Reward.next(it.threshold - 1)) }
+        assertFalse(Reward.CORNELL_PAPER.unlocked(50, 9))
+        assertTrue(Reward.CORNELL_PAPER.unlocked(0, 10))
         assertNull(Reward.next(15))
         assertEquals(3L, Reward.GRID_PAPER.threshold)
         assertEquals(10L, Reward.MIDNIGHT.threshold)

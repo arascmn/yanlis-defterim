@@ -48,6 +48,50 @@ class NotebookRulesTest {
         assertFalse(matchesSearch(question, "cevap-gizli"))
     }
 
+    @Test
+    fun completedReviewsIncludeLearnedAndPreviouslyRatedCardsWhenTheyAreDueAgain() {
+        val learned = question(1, null).copy(streak = 3)
+        val dueAgain = question(2, localDay)
+        val scheduledLater = question(3, localDay + 1)
+        val untouched = question(4, localDay)
+        val missingAnswer = question(5, null).copy(correctAnswer = "")
+        val events = listOf(
+            ReviewEvent("past-miss", 2, localDay - 1, ReviewResult.AGAIN.name),
+            ReviewEvent("past-answer", 5, localDay, ReviewResult.SOLVED.name),
+        )
+        assertEquals(
+            listOf(2L, 3L, 1L),
+            completedReviews(listOf(untouched, scheduledLater, learned, dueAgain, missingAnswer), events, localDay)
+                .map(Question::id),
+        )
+        assertEquals(listOf(2L, 4L), dueQuestions(listOf(learned, dueAgain, untouched), localDay).map(Question::id))
+    }
+
+    @Test
+    fun topicInsightsUseDifferentDaysAndKeepPracticeMixed() {
+        val math = Subject.MATEMATIK.name
+        val cards = listOf(
+            question(1, localDay).copy(subject = math, topic = "Kesirler"),
+            question(2, localDay).copy(subject = math, topic = "Kesirler"),
+            question(3, localDay).copy(subject = math, topic = "Geometri"),
+            question(4, null).copy(subject = math, topic = "Geometri", correctAnswer = ""),
+        )
+        val reviews = listOf(
+            ReviewEvent("a", 1, localDay - 2, ReviewResult.AGAIN.name),
+            ReviewEvent("b", 1, localDay - 2, ReviewResult.AGAIN.name),
+            ReviewEvent("c", 1, localDay - 1, ReviewResult.AGAIN.name),
+            ReviewEvent("d", 2, localDay - 30, ReviewResult.AGAIN.name),
+            ReviewEvent("e", 2, localDay, ReviewResult.AGAIN.name),
+            ReviewEvent("f", 1, localDay, ReviewResult.SOLVED.name),
+        )
+        val topics = topicProgress(cards, recentMistakes(reviews, localDay), localDay)
+        assertEquals(listOf(1L), topics.first().difficult.map(Question::id))
+        assertEquals(1, topics.single { it.label == "Geometri" }.unanswered)
+        assertEquals(listOf(1L, 3L, 2L), mixedPractice(topics).map(Question::id))
+        assertTrue(mixedPractice(topics.take(1)).isEmpty())
+        assertEquals(1, laterSuccessesThisWeek(reviews, localDay))
+    }
+
     private fun question(id: Long, dueDay: Long?) = Question(
         id = id,
         subject = "FEN",

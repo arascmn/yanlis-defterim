@@ -5,6 +5,7 @@ import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -15,8 +16,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -28,10 +32,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -45,6 +49,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.time.Duration
+import java.time.LocalTime
+import java.time.format.DateTimeFormatter
 import java.time.ZonedDateTime
 import java.util.concurrent.TimeUnit
 
@@ -52,14 +58,21 @@ private const val CHANNEL = "daily_review"
 private const val WORK = "daily-review-reminder"
 private const val NOTIFICATION_ID = 41
 
-internal fun nextReminder(now: ZonedDateTime): ZonedDateTime {
-    val today = now.toLocalDate().atTime(19, 0).atZone(now.zone)
-    return if (today.isAfter(now)) today else today.plusDays(1)
+internal fun nextReminder(now: ZonedDateTime, time: LocalTime = LocalTime.of(19, 0)): ZonedDateTime {
+    val today = now.toLocalDate().atTime(time).atZone(now.zone)
+    return if (today.isAfter(now)) today else now.toLocalDate().plusDays(1).atTime(time).atZone(now.zone)
 }
 
 private class ReviewReminders(private val context: Context) {
     private val prefs = context.getSharedPreferences("review-reminders", Context.MODE_PRIVATE)
     val enabled: Boolean get() = prefs.getBoolean("enabled", false)
+    val time: LocalTime get() = LocalTime.ofSecondOfDay(prefs.getLong("time", 19 * 3600L))
+
+    fun changeTime(value: LocalTime) {
+        if (value == time) return
+        prefs.edit().putLong("time", value.toSecondOfDay().toLong()).apply()
+        if (enabled) schedule(ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
+    }
 
     fun systemAllowsNotifications(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -76,25 +89,28 @@ private class ReviewReminders(private val context: Context) {
 
     fun setEnabled(value: Boolean) {
         prefs.edit().putBoolean("enabled", value).apply()
-        val manager = WorkManager.getInstance(context)
         if (value) {
-            createChannel()
-            val now = ZonedDateTime.now()
-            val delay = Duration.between(now, nextReminder(now)).toMillis()
-            val request = PeriodicWorkRequestBuilder<ReviewReminderWorker>(24, TimeUnit.HOURS)
-                .setInitialDelay(delay, TimeUnit.MILLISECONDS)
-                .build()
-            manager.enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+            schedule(ExistingPeriodicWorkPolicy.KEEP)
         } else {
-            manager.cancelUniqueWork(WORK)
+            WorkManager.getInstance(context).cancelUniqueWork(WORK)
             NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
         }
+    }
+
+    private fun schedule(policy: ExistingPeriodicWorkPolicy) {
+        createChannel()
+        val now = ZonedDateTime.now()
+        val delay = Duration.between(now, nextReminder(now, time)).toMillis()
+        val request = PeriodicWorkRequestBuilder<ReviewReminderWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .build()
+        WorkManager.getInstance(context).enqueueUniquePeriodicWork(WORK, policy, request)
     }
 
     fun createChannel() {
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = NotificationChannel(CHANNEL, "Tekrar hatırlatmaları", NotificationManager.IMPORTANCE_DEFAULT)
-            channel.description = "Sırası gelen soru kartları için günlük hatırlatma"
+            channel.description = "Günlük çalışma hatırlatması"
             context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
         }
     }
@@ -107,7 +123,7 @@ class ReviewReminderWorker(context: Context, params: WorkerParameters) : Corouti
         if (!reminders.enabled || !reminders.systemAllowsNotifications()) return Result.success()
         val notebook = (applicationContext as NotebookApplication).notebook
         val ready = notebook.countDue()
-        if (ready == 0 || !reminders.enabled) return Result.success()
+        if (!reminders.enabled) return Result.success()
 
         reminders.createChannel()
         val openApp = PendingIntent.getActivity(
@@ -118,8 +134,11 @@ class ReviewReminderWorker(context: Context, params: WorkerParameters) : Corouti
         )
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL)
             .setSmallIcon(R.drawable.ic_notification)
-            .setContentTitle("Tekrar kartların hazır")
-            .setContentText("Bugün $ready soru kartın tekrar bekliyor.")
+            .setContentTitle("Çalışma zamanı")
+            .setContentText(
+                if (ready > 0) "Bugün $ready soru kartın tekrar bekliyor."
+                else "Önceki kartlarını çalışabilir veya defterine yeni bir soru ekleyebilirsin.",
+            )
             .setContentIntent(openApp)
             .setAutoCancel(true)
             .build()
@@ -137,6 +156,7 @@ fun ReminderCard() {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val reminders = remember(context) { ReviewReminders(context.applicationContext) }
+    var time by remember { mutableStateOf(reminders.time) }
     var enabled by remember { mutableStateOf(reminders.enabled) }
     var allowed by remember { mutableStateOf(reminders.systemAllowsNotifications()) }
     var showSettings by remember { mutableStateOf(enabled && !allowed) }
@@ -166,33 +186,49 @@ fun ReminderCard() {
         color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("Tekrar hatırlatması", style = MaterialTheme.typography.titleMedium)
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                    value = enabled,
+                    role = Role.Switch,
+                    onValueChange = { turnOn ->
+                        if (!turnOn) {
+                            reminders.setEnabled(false)
+                            enabled = false
+                            showSettings = false
+                        } else if (allowed) {
+                            reminders.setEnabled(true)
+                            enabled = true
+                        } else if (Build.VERSION.SDK_INT >= 33 &&
+                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+                            PackageManager.PERMISSION_GRANTED
+                        ) {
+                            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            showSettings = true
+                        }
+                    },
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    "Günlük çalışma hatırlatması",
+                    modifier = Modifier.weight(1f),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Switch(checked = enabled, onCheckedChange = null)
+            }
             Text(
-                "Hazır kartların varsa her gün 19.00 civarında bildirim alabilirsin.",
+                "Açıkken her gün seçtiğin saat civarında çalışma bildirimi gönderir.",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Switch(
-                checked = enabled && allowed,
-                onCheckedChange = { turnOn ->
-                    if (!turnOn) {
-                        reminders.setEnabled(false)
-                        enabled = false
-                        showSettings = false
-                    } else if (allowed) {
-                        reminders.setEnabled(true)
-                        enabled = true
-                    } else if (Build.VERSION.SDK_INT >= 33 &&
-                        ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
-                        PackageManager.PERMISSION_GRANTED
-                    ) {
-                        permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else {
-                        showSettings = true
-                    }
-                },
-                modifier = Modifier.semantics { contentDescription = "Tekrar hatırlatması" },
-            )
-            if (showSettings) {
+            TextButton(onClick = {
+                TimePickerDialog(context, { _, hour, minute ->
+                    time = LocalTime.of(hour, minute)
+                    reminders.changeTime(time)
+                }, time.hour, time.minute, true).show()
+            }) { Text("Hatırlatma saati · ${time.format(DateTimeFormatter.ofPattern("HH:mm"))}") }
+            if (showSettings || (enabled && !allowed)) {
                 Text("Bildirimleri Android ayarlarından açabilirsin.", style = MaterialTheme.typography.bodyMedium)
                 TextButton(onClick = {
                     val settings = if (Build.VERSION.SDK_INT >= 26) {

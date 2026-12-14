@@ -9,16 +9,19 @@ enum class RewardKind(val label: String) {
     CARD("Kart tasarımı"), THEME("Uygulama teması")
 }
 
-enum class Reward(val threshold: Long, val label: String, val kind: RewardKind) {
+enum class Reward(val threshold: Long, val label: String, val kind: RewardKind, val forReviews: Boolean = false) {
     RULED_PAPER(1, "Çizgili kart", RewardKind.CARD),
     GRID_PAPER(3, "Kareli kart", RewardKind.CARD),
     MINT(5, "Nane yeşili", RewardKind.THEME),
     DOT_PAPER(7, "Noktalı kart", RewardKind.CARD),
     MIDNIGHT(10, "Gece indigosu", RewardKind.THEME),
-    SUNSET(15, "Gün batımı", RewardKind.THEME);
+    SUNSET(15, "Gün batımı", RewardKind.THEME),
+    CORNELL_PAPER(10, "Cornell kartı", RewardKind.CARD, forReviews = true);
+
+    fun unlocked(saves: Long, reviewCredits: Long): Boolean = (if (forReviews) reviewCredits else saves) >= threshold
 
     companion object {
-        fun next(saves: Long): Reward? = entries.firstOrNull { it.threshold > saves }
+        fun next(saves: Long): Reward? = entries.firstOrNull { !it.forReviews && it.threshold > saves }
     }
 }
 
@@ -44,9 +47,17 @@ class AppearanceSettings(context: Context) {
     )
     val value = selected.asStateFlow()
 
-    fun toggle(reward: Reward, saveCount: Long) {
+    private val quiet = MutableStateFlow(preferences.getBoolean("quietCelebrations", false))
+    val quietCelebrations = quiet.asStateFlow()
+
+    fun setQuietCelebrations(enabled: Boolean) {
+        preferences.edit { putBoolean("quietCelebrations", enabled) }
+        quiet.value = enabled
+    }
+
+    fun toggle(reward: Reward, saveCount: Long, reviewCredits: Long = 0) {
         val existing = selected.value
-        val next = if (existing.selected(reward)) null else reward.takeIf { saveCount >= it.threshold } ?: return
+        val next = if (existing.selected(reward)) null else reward.takeIf { it.unlocked(saveCount, reviewCredits) } ?: return
         preferences.edit { putString(reward.kind.name, next?.name.orEmpty()) }
         selected.value = when (reward.kind) {
             RewardKind.CARD -> existing.copy(card = next)

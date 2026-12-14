@@ -43,11 +43,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
-internal fun decodePhoto(file: File, maxEdge: Int): Bitmap? {
+internal fun decodePhoto(file: File, maxEdge: Int, software: Boolean = false): Bitmap? {
     if (!file.isFile) return null
     return try {
         if (Build.VERSION.SDK_INT >= 28) {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
+                if (software) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val width = info.size.width
                 val height = info.size.height
                 val scale = minOf(1.0, maxEdge.toDouble() / maxOf(width, height))
@@ -104,10 +105,10 @@ private fun decodeLegacyPhoto(file: File, maxEdge: Int): Bitmap? {
     }
 }
 
-private data class Preview(val loaded: Boolean = false, val bitmap: Bitmap? = null)
+internal data class Preview(val loaded: Boolean = false, val bitmap: Bitmap? = null)
 
 @Composable
-private fun loadPreview(file: File, maxEdge: Int): Preview =
+internal fun loadPreview(file: File, maxEdge: Int): Preview =
     produceState(Preview(), file, maxEdge) {
         value = Preview(loaded = true, bitmap = withContext(Dispatchers.IO) {
             decodePhoto(file, maxEdge)

@@ -24,6 +24,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -100,19 +101,27 @@ private fun QuestionEditor(
     onClose: () -> Unit,
     onSaved: (SaveReceipt?, EditorContinuation?) -> Unit,
 ) {
-    val startingSubject = existing?.subject ?: options.initialSubject.takeIf { value ->
+    val recovered = remember { if (existing == null) notebook.photos.recoverDraft() else null }
+    val startingSubject = existing?.subject ?: recovered?.subject ?: options.initialSubject.takeIf { value ->
         Subject.entries.any { it.name == value }
     }.orEmpty()
     var subject by rememberSaveable { mutableStateOf(startingSubject) }
-    var topic by rememberSaveable { mutableStateOf(existing?.topic.orEmpty()) }
-    var prompt by rememberSaveable { mutableStateOf(existing?.prompt.orEmpty()) }
-    var correctAnswer by rememberSaveable { mutableStateOf(existing?.correctAnswer.orEmpty()) }
-    var originalAnswer by rememberSaveable { mutableStateOf(existing?.originalAnswer.orEmpty()) }
-    var source by rememberSaveable { mutableStateOf(existing?.source.orEmpty()) }
-    var reason by rememberSaveable { mutableStateOf(existing?.reason.orEmpty()) }
+    var topic by rememberSaveable { mutableStateOf((existing?.topic ?: recovered?.topic).orEmpty()) }
+    var prompt by rememberSaveable { mutableStateOf((existing?.prompt ?: recovered?.prompt).orEmpty()) }
+    var correctAnswer by rememberSaveable { mutableStateOf((existing?.correctAnswer ?: recovered?.correctAnswer).orEmpty()) }
+    var originalAnswer by rememberSaveable { mutableStateOf((existing?.originalAnswer ?: recovered?.originalAnswer).orEmpty()) }
+    var source by rememberSaveable { mutableStateOf((existing?.source ?: recovered?.source).orEmpty()) }
+    var reason by rememberSaveable { mutableStateOf((existing?.reason ?: recovered?.reason).orEmpty()) }
+    var hint by rememberSaveable { mutableStateOf((existing?.hint ?: recovered?.hint).orEmpty()) }
+    var explanation by rememberSaveable { mutableStateOf((existing?.explanation ?: recovered?.explanation).orEmpty()) }
+    var nextStep by rememberSaveable { mutableStateOf((existing?.nextStep ?: recovered?.nextStep).orEmpty()) }
+    var mistakeType by rememberSaveable { mutableStateOf((existing?.mistakeType ?: recovered?.mistakeType).orEmpty()) }
     var keepPhoto by rememberSaveable { mutableStateOf(existing?.photoName != null) }
-    var stagedPhoto by rememberSaveable { mutableStateOf<String?>(null) }
+    var stagedPhoto by rememberSaveable { mutableStateOf(recovered?.stagedPhoto) }
     var busy by remember { mutableStateOf(false) }
+    var returnedToReview by rememberSaveable { mutableStateOf(false) }
+    var editingPhoto by rememberSaveable { mutableStateOf(false) }
+    var photoEditFailed by remember { mutableStateOf(false) }
     var showSubjects by remember { mutableStateOf(false) }
     var attempted by rememberSaveable { mutableStateOf(false) }
     var showTopic by rememberSaveable { mutableStateOf(existing?.topic?.isNotBlank() == true) }
@@ -120,21 +129,29 @@ private fun QuestionEditor(
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     var showNotes by rememberSaveable {
-        mutableStateOf(listOf(originalAnswer, source, reason).any(String::isNotBlank))
+        mutableStateOf(listOf(originalAnswer, source, reason, hint, explanation, nextStep, mistakeType).any(String::isNotBlank))
     }
     val scope = rememberCoroutineScope()
     val photo = stagedPhoto?.let(notebook.photos::staged)
         ?: existing?.photoName?.takeIf { keepPhoto }?.let(notebook.photos::saved)
-    val draft = Draft(subject, topic, prompt, correctAnswer, originalAnswer, source, reason, keepPhoto, stagedPhoto)
+    val draft = Draft(
+        subject, topic, prompt, correctAnswer, originalAnswer, source, reason, keepPhoto, stagedPhoto,
+        hint = hint, explanation = explanation, nextStep = nextStep, mistakeType = mistakeType,
+    )
+    LaunchedEffect(draft) {
+        if (existing == null && draft.stagedPhoto != null) notebook.photos.rememberDraft(draft)
+    }
     val needsPrompt = prompt.isBlank() && photo?.isFile != true
     val finishingAnswer = existing?.hasAnswer == false
     val dirty = subject != startingSubject || topic != existing?.topic.orEmpty() ||
         prompt != existing?.prompt.orEmpty() || correctAnswer != existing?.correctAnswer.orEmpty() ||
         originalAnswer != existing?.originalAnswer.orEmpty() || source != existing?.source.orEmpty() ||
         reason != existing?.reason.orEmpty() || keepPhoto != (existing?.photoName != null) ||
-        stagedPhoto != null
+        stagedPhoto != null || hint != existing?.hint.orEmpty() || explanation != existing?.explanation.orEmpty() ||
+        nextStep != existing?.nextStep.orEmpty() || mistakeType != existing?.mistakeType.orEmpty()
 
     fun discardAndClose() {
+        if (existing == null) notebook.photos.clearDraft()
         stagedPhoto?.let(notebook.photos::discard)
         onClose()
     }
@@ -166,7 +183,7 @@ private fun QuestionEditor(
 
     var cameraLaunchHandled by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(options.startWithCamera) {
-        if (options.startWithCamera && !cameraLaunchHandled) {
+        if (options.startWithCamera && !cameraLaunchHandled && recovered == null) {
             cameraLaunchHandled = true
             requestCamera()
         }
@@ -185,6 +202,7 @@ private fun QuestionEditor(
             cameraOpen = false
             captureFeedback = null
         }) { name ->
+            if (existing == null) notebook.photos.rememberDraft(draft.copy(stagedPhoto = name))
             stagedPhoto?.let(notebook.photos::discard)
             stagedPhoto = name
             cameraOpen = false
@@ -224,9 +242,7 @@ private fun QuestionEditor(
                 }
             }
             if (attempted && !draft.validSubject) FormError("Bir ders seç.")
-            if (finishingAnswer) {
-                FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy, minLines = 2)
-            }
+            if (recovered != null) Text("Fotoğraf taslağın geri getirildi.")
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -235,6 +251,9 @@ private fun QuestionEditor(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Soru", style = MaterialTheme.typography.titleMedium)
                     if (photo != null) QuestionPhoto(photo)
+                    if (finishingAnswer) {
+                        FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy, minLines = 2)
+                    }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = ::requestCamera,
@@ -244,8 +263,17 @@ private fun QuestionEditor(
                         if (photo != null) {
                             TextButton(
                                 onClick = {
+                                    photoEditFailed = false
+                                    editingPhoto = true
+                                },
+                                enabled = !busy && photo.isFile,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Fotoğrafı düzenle") }
+                            TextButton(
+                                onClick = {
                                     stagedPhoto?.let(notebook.photos::discard)
                                     stagedPhoto = null
+                                    if (existing == null) notebook.photos.clearDraft()
                                     keepPhoto = false
                                 },
                                 enabled = !busy,
@@ -293,7 +321,22 @@ private fun QuestionEditor(
             if (showNotes) {
                 FormField(originalAnswer, { originalAnswer = it }, "Önceki cevabın (isteğe bağlı)", busy)
                 FormField(source, { source = it }, "Kaynak (isteğe bağlı)", busy)
+                Text("Hata türü (isteğe bağlı)", style = MaterialTheme.typography.titleSmall)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MistakeType.entries.forEach { type ->
+                        FilterChip(
+                            selected = mistakeType == type.name,
+                            onClick = { mistakeType = if (mistakeType == type.name) "" else type.name },
+                            label = { Text(type.label) },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
                 FormField(reason, { reason = it }, "Hata nedeni (isteğe bağlı)", busy, minLines = 2)
+                FormField(hint, { hint = it }, "İpucu (isteğe bağlı)", busy)
+                FormField(explanation, { explanation = it }, "Çözüm açıklaması (isteğe bağlı)", busy, minLines = 2)
+                FormField(nextStep, { nextStep = it }, "Bir dahaki sefere (isteğe bağlı)", busy)
             } else {
                 TextButton(
                     onClick = { showNotes = true },
@@ -302,6 +345,30 @@ private fun QuestionEditor(
                 ) { Text("Kaynak ve hata notu ekle") }
             }
             if (existing != null) {
+                if (returnedToReview) Text("Kart bugün tekrar sırasına eklendi.")
+                if (existing.hasAnswer && existing.dueDay == null && !returnedToReview) {
+                    OutlinedButton(
+                        enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                        onClick = {
+                            busy = true
+                            actionError = null
+                            scope.launch {
+                                try {
+                                    val returned = notebook.returnToReview(existing)
+                                    actionError = if (returned) null else "Kart değişti. Soruyu yeniden aç."
+                                    if (returned) returnedToReview = true
+                                } catch (error: CancellationException) {
+                                    throw error
+                                } catch (_: Exception) {
+                                    actionError = "Kart tekrar sırasına alınamadı."
+                                } finally {
+                                    busy = false
+                                }
+                            }
+                        },
+                    ) { Text("Tekrar sırasına al") }
+                }
                 TextButton(
                     onClick = { confirmDelete = true },
                     enabled = !busy,
@@ -368,6 +435,27 @@ private fun QuestionEditor(
         }
     }
 
+    if (editingPhoto && photo != null) {
+        PhotoEditDialog(photo, busy, photoEditFailed, onClose = { editingPhoto = false }) { edit ->
+            busy = true
+            photoEditFailed = false
+            scope.launch {
+                try {
+                    val edited = notebook.photos.stageEdit(photo, edit)
+                    if (existing == null) notebook.photos.rememberDraft(draft.copy(stagedPhoto = edited))
+                    stagedPhoto?.let(notebook.photos::discard)
+                    stagedPhoto = edited
+                    editingPhoto = false
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    photoEditFailed = true
+                } finally {
+                    busy = false
+                }
+            }
+        }
+    }
     if (confirmDiscard) {
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },

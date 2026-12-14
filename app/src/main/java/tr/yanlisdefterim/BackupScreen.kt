@@ -13,7 +13,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -36,12 +38,18 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import java.time.LocalDate
 
-data class BackupStatus(val busy: Boolean = false, val message: String? = null, val failed: Boolean = false)
+data class BackupStatus(
+    val busy: Boolean = false,
+    val message: String? = null,
+    val failed: Boolean = false,
+    val preview: ImportResult? = null,
+)
 
 class BackupModel(application: Application) : AndroidViewModel(application) {
     private val app = application as NotebookApplication
     private val mutableStatus = MutableStateFlow(BackupStatus())
     val status = mutableStatus.asStateFlow()
+    private var prepared: PreparedImport? = null
 
     fun export(uri: Uri) = run("Yedek hazırlanıyor…", "Yedek kaydedilemedi. Başka bir konum seçip tekrar dene.") {
         val count = app.backup.exportTo {
@@ -50,9 +58,36 @@ class BackupModel(application: Application) : AndroidViewModel(application) {
         "$count soru yedeklendi."
     }
 
-    fun import(uri: Uri) = run("Yedek kontrol ediliyor…", "Yedek içe aktarılamadı. Dosyayı kontrol edip tekrar dene.") {
-        val result = app.backup.importFrom {
+    fun preview(uri: Uri) = run("Yedek kontrol ediliyor…", "Yedek okunamadı. Dosyayı kontrol edip tekrar dene.") {
+        clearPreview()
+        prepared = app.backup.prepareImport {
             app.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open backup")
+        }
+        null
+    }
+
+    fun cancelPreview() {
+        clearPreview()
+        mutableStatus.value = BackupStatus()
+    }
+
+    override fun onCleared() {
+        clearPreview()
+        super.onCleared()
+    }
+
+    private fun clearPreview() {
+        prepared?.close()
+        prepared = null
+    }
+
+    fun confirmImport() = run("Yedek içe aktarılıyor…", "Yedek içe aktarılamadı. Dosyayı kontrol edip tekrar dene.") {
+        val source = prepared ?: return@run null
+        prepared = null
+        val result = try {
+            app.backup.applyImport(source)
+        } finally {
+            source.close()
         }
         buildString {
             append("${result.added} soru eklendi, ${result.kept} mevcut soru korundu.")
@@ -60,12 +95,13 @@ class BackupModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun run(progress: String, fallback: String, operation: suspend () -> String) {
+    private fun run(progress: String, fallback: String, operation: suspend () -> String?) {
         if (mutableStatus.value.busy) return
         mutableStatus.value = BackupStatus(busy = true, message = progress)
         viewModelScope.launch {
             try {
-                mutableStatus.value = BackupStatus(message = operation())
+                val message = operation()
+                mutableStatus.value = BackupStatus(message = message, preview = prepared?.preview)
             } catch (error: CancellationException) {
                 mutableStatus.value = BackupStatus()
                 throw error
@@ -91,9 +127,18 @@ fun BackupScreen(model: BackupModel) {
         it?.let(model::export)
     }
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
-        it?.let(model::import)
+        it?.let(model::preview)
     }
     BackHandler(enabled = state.busy) {}
+    state.preview?.let { preview ->
+        AlertDialog(
+            onDismissRequest = model::cancelPreview,
+            title = { Text("İçe aktarma önizlemesi") },
+            text = { Text("${preview.added} yeni soru · ${preview.kept} kayıt korunacak · ${preview.photosRecovered} fotoğraf onarılacak") },
+            confirmButton = { TextButton(onClick = { model.confirmImport() }) { Text("İçe aktar") } },
+            dismissButton = { TextButton(onClick = model::cancelPreview) { Text("Vazgeç") } },
+        )
+    }
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),

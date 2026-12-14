@@ -5,6 +5,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,8 +16,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.Role
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -25,29 +32,38 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
 @Composable
-fun AppearanceScreen(saves: Long?, appearance: Appearance, settings: AppearanceSettings) {
+fun AppearanceScreen(saves: Long?, appearance: Appearance, settings: AppearanceSettings, credits: Long) {
     if (saves == null) {
         LoadingPage()
         return
     }
+    val quiet by settings.quietCelebrations.collectAsStateWithLifecycle()
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        RewardProgressCard(saves)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .toggleable(quiet, role = Role.Switch, onValueChange = settings::setQuietCelebrations),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("Ödül kutlamalarını azalt", Modifier.weight(1f))
+            Switch(checked = quiet, onCheckedChange = null)
+        }
+        RewardProgressCard(saves, credits = credits)
         Reward.entries.forEach { reward ->
             RewardPreview(
                 reward = reward,
-                unlocked = saves >= reward.threshold,
-                selected = appearance.selected(reward),
-                onSelect = { settings.toggle(reward, saves) },
+                unlocked = reward.unlocked(saves, credits),
+                selected = appearance.selected(reward) && reward.unlocked(saves, credits),
+                onSelect = { settings.toggle(reward, saves, credits) },
             )
         }
     }
 }
 
 @Composable
-fun RewardProgressCard(saves: Long, onOpen: (() -> Unit)? = null) {
+fun RewardProgressCard(saves: Long, onOpen: (() -> Unit)? = null, credits: Long = 0) {
     val next = Reward.next(saves)
     Surface(
         modifier = Modifier.fillMaxWidth(),
@@ -57,13 +73,17 @@ fun RewardProgressCard(saves: Long, onOpen: (() -> Unit)? = null) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("Görünüm ödülleri", style = MaterialTheme.typography.titleMedium)
             if (next == null) {
-                Text("Tüm görünümler açıldı.", style = MaterialTheme.typography.bodyMedium)
+                Text("Kayıt ödülleri açıldı.", style = MaterialTheme.typography.bodyMedium)
             } else {
                 Text("$saves/${next.threshold} kayıt · ${next.label}", style = MaterialTheme.typography.bodyMedium)
                 LinearProgressIndicator(
                     progress = { (saves.toFloat() / next.threshold).coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+            }
+            val studyReward = Reward.CORNELL_PAPER
+            if (!studyReward.unlocked(saves, credits)) {
+                Text("$credits/${studyReward.threshold} çözülen tekrar · ${studyReward.label}", style = MaterialTheme.typography.bodyMedium)
             }
             if (onOpen != null) {
                 OutlinedButton(onClick = onOpen, modifier = Modifier.heightIn(min = 48.dp)) {
@@ -106,7 +126,8 @@ private fun RewardPreview(reward: Reward, unlocked: Boolean, selected: Boolean, 
                 }
                 if (selected) Text("Kullanımda", style = MaterialTheme.typography.labelMedium)
             } else {
-                Text("${reward.threshold} soru kaydedince açılır.", style = MaterialTheme.typography.bodyMedium)
+                val requirement = if (reward.forReviews) "tekrar çözünce" else "soru kaydedince"
+                Text("${reward.threshold} $requirement açılır.", style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -116,6 +137,9 @@ private fun RewardPreview(reward: Reward, unlocked: Boolean, selected: Boolean, 
 fun CardPaper(design: Reward, lineColor: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val spacing = 19.dp.toPx()
+        if (design == Reward.CORNELL_PAPER) {
+            drawLine(lineColor, Offset(size.width * .28f, 0f), Offset(size.width * .28f, size.height))
+        }
         if (design == Reward.GRID_PAPER) {
             var x = spacing
             while (x < size.width) {
