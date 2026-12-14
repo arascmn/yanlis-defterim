@@ -128,6 +128,11 @@ fun TodayScreen(
             }
         }
         if (due.isNotEmpty()) QuickAddActions(onCamera, onAdd, hasPhotoDraft)
+        if (onStudy != null) {
+            OutlinedButton(onClick = onStudy, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("Genel Bakış")
+            }
+        }
         if (pending > 0) {
             Surface(
                 onClick = onPending,
@@ -147,11 +152,6 @@ fun TodayScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 SummaryCard("Kayıtlı soru", entries.size, Modifier.weight(1f))
                 SummaryCard("Öğrenildi", learned, Modifier.weight(1f))
-            }
-            if (onStudy != null) {
-                OutlinedButton(onClick = onStudy, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text("Çalışma özeti ve sınav provası")
-                }
             }
         }
         saves?.let { RewardProgressCard(it, onAppearance, credits) }

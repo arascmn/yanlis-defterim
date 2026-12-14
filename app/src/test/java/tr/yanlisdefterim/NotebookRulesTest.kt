@@ -92,6 +92,26 @@ class NotebookRulesTest {
         assertEquals(1, laterSuccessesThisWeek(reviews, localDay))
     }
 
+    @Test
+    fun dailyPlanPrioritizesRecentMistakesAndLimitsTopicsAndCards() {
+        val fractions = (1L..4L).map { question(it, localDay).copy(topic = "Kesirler") }
+        val geometry = question(5, localDay).copy(topic = "Geometri", mistakeType = MistakeType.READING.name)
+        val pending = question(6, null).copy(topic = "Denklemler", correctAnswer = "")
+        val extra = question(7, null).copy(topic = "Yüzdeler", correctAnswer = "")
+        val reviews = (localDay - 2..localDay).map { day ->
+            ReviewEvent("recent-$day", geometry.id, day, ReviewResult.AGAIN.name)
+        } + ReviewEvent("old", extra.id, localDay - 30, ReviewResult.AGAIN.name)
+        val cards = fractions + listOf(geometry, pending, extra)
+
+        val plan = dailyStudyPlan(cards, reviews, localDay)
+        assertEquals(listOf("Geometri", "Kesirler", "Denklemler"), plan.map { it.topic.label })
+        assertEquals(listOf(1, 3, 0), plan.map { it.cards.size })
+        assertEquals(3, plan.first().recentMisses)
+        assertEquals(MistakeType.READING, plan.first().focus)
+        assertEquals(plan, dailyStudyPlan(cards, reviews, localDay))
+        assertTrue(dailyStudyPlan(emptyList(), reviews, localDay).isEmpty())
+    }
+
     private fun question(id: Long, dueDay: Long?) = Question(
         id = id,
         subject = "FEN",
