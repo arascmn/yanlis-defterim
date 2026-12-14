@@ -91,6 +91,17 @@ private enum class Tab(val route: String, val label: String, val icon: ImageVect
     REVIEW("review", "Kartlar", Icons.Default.Refresh),
 }
 
+private fun saveMessage(receipt: SaveReceipt?): String {
+    if (receipt == null) return "Soru güncellendi"
+    val reward = Reward.entries.firstOrNull { it.threshold == receipt.saves }
+    val next = Reward.next(receipt.saves)
+    return when {
+        reward != null -> "Soru kaydedildi · ${reward.label} açıldı!"
+        next != null -> "Soru kaydedildi · ${receipt.saves}/${next.threshold}"
+        else -> "Soru kaydedildi"
+    }
+}
+
 private fun NavController.openTab(tab: Tab) {
     navigate(tab.route) {
         popUpTo(graph.findStartDestination().id) { saveState = true }
@@ -118,15 +129,8 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
         scope.launch {
             feedback.currentSnackbarData?.dismiss()
             val reward = receipt?.let { saved -> Reward.entries.firstOrNull { it.threshold == saved.saves } }
-            val next = receipt?.let { Reward.next(it.saves) }
-            val message = when {
-                receipt == null -> "Soru güncellendi"
-                reward != null -> "Soru kaydedildi · ${reward.label} açıldı!"
-                next != null -> "Soru kaydedildi · ${receipt.saves}/${next.threshold}"
-                else -> "Soru kaydedildi"
-            }
             val result = feedback.showSnackbar(
-                message = message,
+                message = saveMessage(receipt),
                 actionLabel = if (reward == null) null else "Gör",
                 duration = if (reward == null) SnackbarDuration.Short else SnackbarDuration.Long,
             )
@@ -228,27 +232,58 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                 }
                 composable("pending") {
                     NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->
-                        navigator.navigate("editor/$id") { launchSingleTop = true }
+                        navigator.navigate("editor/$id?pending=true") { launchSingleTop = true }
                     }
                 }
                 composable("appearance") {
                     AppearanceScreen(saves, appearance, settings)
                 }
                 composable(
-                    "editor/{id}?camera={camera}",
+                    "editor/{id}?camera={camera}&subject={subject}&saves={saves}&pending={pending}",
                     arguments = listOf(
                         navArgument("id") { type = NavType.LongType },
                         navArgument("camera") {
                             type = NavType.BoolType
                             defaultValue = false
                         },
+                        navArgument("subject") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
+                        navArgument("saves") {
+                            type = NavType.LongType
+                            defaultValue = 0L
+                        },
+                        navArgument("pending") {
+                            type = NavType.BoolType
+                            defaultValue = false
+                        },
                     ),
                 ) { entry ->
-                    val id = entry.arguments?.getLong("id")?.takeIf { it > 0 }
-                    val startWithCamera = entry.arguments?.getBoolean("camera") == true
-                    EditorScreen(id, entries.orEmpty(), notebook, startWithCamera, closeEditor) { receipt ->
+                    val args = requireNotNull(entry.arguments)
+                    val id = args.getLong("id").takeIf { it > 0 }
+                    val nextPendingId = if (args.getBoolean("pending")) {
+                        val pendingSubject = entries?.firstOrNull { it.id == id }?.subject
+                        entries?.firstOrNull { it.id != id && it.subject == pendingSubject && !it.hasAnswer }?.id
+                    } else {
+                        null
+                    }
+                    val options = EditorOptions(
+                        startWithCamera = args.getBoolean("camera"),
+                        initialSubject = args.getString("subject").orEmpty(),
+                        captureFeedback = args.getLong("saves").takeIf { it > 0 }?.let { saveMessage(SaveReceipt(it)) },
+                        nextPendingId = nextPendingId,
+                    )
+                    EditorScreen(id, entries.orEmpty(), notebook, options, closeEditor) { receipt, continuation ->
                         navigator.popBackStack()
-                        showFeedback(receipt)
+                        when (continuation) {
+                            is EditorContinuation.Camera -> {
+                                val savedCount = receipt?.saves ?: 0
+                                navigator.navigate("editor/0?camera=true&subject=${continuation.subject}&saves=$savedCount")
+                            }
+                            is EditorContinuation.Pending -> navigator.navigate("editor/${continuation.id}?pending=true")
+                            null -> showFeedback(receipt)
+                        }
                     }
                 }
             }
