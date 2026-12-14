@@ -72,12 +72,41 @@ private val midnightIndigo = notebookDark.copy(
     onSurfaceVariant = Color(0xFFC7CAE6),
 )
 
+private val mintLight = notebookLight.copy(
+    primary = Color(0xFF17634D), primaryContainer = Color(0xFFB8EDD7),
+    onPrimaryContainer = Color(0xFF073B2B), background = Color(0xFFF3FAF5),
+    surface = Color(0xFFF3FAF5), surfaceContainerLow = Color(0xFFEAF5EE),
+    surfaceContainer = Color(0xFFE2F1E7), surfaceContainerHigh = Color(0xFFD9EBDF),
+)
+private val mintDark = notebookDark.copy(
+    primary = Color(0xFF9CDEC2), onPrimary = Color(0xFF103D30),
+    primaryContainer = Color(0xFF205846), onPrimaryContainer = Color(0xFFC7F2DE),
+    background = Color(0xFF111D18), surface = Color(0xFF111D18),
+    surfaceContainerLow = Color(0xFF182820), surfaceContainer = Color(0xFF203228),
+    surfaceContainerHigh = Color(0xFF283E32),
+)
+private val sunsetLight = notebookLight.copy(
+    primary = Color(0xFF914A39), primaryContainer = Color(0xFFFFD9CC),
+    onPrimaryContainer = Color(0xFF57271D), background = Color(0xFFFFF7F1),
+    surface = Color(0xFFFFF7F1), surfaceContainerLow = Color(0xFFFBEDE4),
+    surfaceContainer = Color(0xFFF8E5DA), surfaceContainerHigh = Color(0xFFF2DCD0),
+)
+private val sunsetDark = notebookDark.copy(
+    primary = Color(0xFFFFB6A1), onPrimary = Color(0xFF522619),
+    primaryContainer = Color(0xFF733B2D), onPrimaryContainer = Color(0xFFFFD9CC),
+    background = Color(0xFF241814), surface = Color(0xFF241814),
+    surfaceContainerLow = Color(0xFF2C1E19), surfaceContainer = Color(0xFF392721),
+    surfaceContainerHigh = Color(0xFF46312A),
+)
+
+fun notebookColors(theme: Reward?, dark: Boolean) = when (theme) {
+    Reward.MIDNIGHT -> midnightIndigo
+    Reward.MINT -> if (dark) mintDark else mintLight
+    Reward.SUNSET -> if (dark) sunsetDark else sunsetLight
+    else -> if (dark) notebookDark else notebookLight
+}
+
 @Composable
-fun NotebookTheme(midnight: Boolean = false, content: @Composable () -> Unit) {
-    val colors = when {
-        midnight -> midnightIndigo
-        isSystemInDarkTheme() -> notebookDark
-        else -> notebookLight
-    }
-    MaterialTheme(colorScheme = colors, content = content)
+fun NotebookTheme(theme: Reward? = null, content: @Composable () -> Unit) {
+    MaterialTheme(colorScheme = notebookColors(theme, isSystemInDarkTheme()), content = content)
 }

@@ -6,7 +6,7 @@ Yanlış yaptığın soruları kaydet ve tekrar kartlarıyla çalış.
 
 **Android 6.0 ve üzeri · Çevrimdışı · Türkçe**
 
-[**APK indir**](https://github.com/arascmn/yanlis-defterim/releases/download/apk-c0e8bf0b868e/yanlis-defterim-c0e8bf0b868e-debug.apk) · [Sürümler](https://github.com/arascmn/yanlis-defterim/releases) · [Hata bildir](https://github.com/arascmn/yanlis-defterim/issues/new)
+[**APK sürümleri**](https://github.com/arascmn/yanlis-defterim/releases) · [Hata bildir](https://github.com/arascmn/yanlis-defterim/issues/new)
 
 </div>
 
@@ -17,7 +17,7 @@ Yanlış yaptığın soruları kaydet ve tekrar kartlarıyla çalış.
 | **Bugün** | Kamerayı aç, tekrar zamanı gelen kartları çalış veya **Cevap bekleyenler** listesinden eksikleri tamamla. |
 | **Defterim** | Sorularını derslere göre gör, ara, filtrele ve düzenle. |
 | **Kartlar** | Soruyu yeniden çöz. Kartı çevirip cevabı kontrol et ve tekrar sonucunu kaydet. |
-| **Görünümler** | 3 kayıtta kareli kart tasarımını, 10 kayıtta gece indigosu temasını aç. |
+| **Görünümler** | Soru kaydettikçe yeni kart tasarımları ve uygulama temaları aç. |
 
 **Hızlı kayıt.** Fotoğraf çek, dersi seç ve kaydet. Konuyu ve doğru cevabı sonra ekleyebilirsin. Aynı derse birden fazla soru kaydederken kamerayı doğrudan yeniden açabilirsin.
 

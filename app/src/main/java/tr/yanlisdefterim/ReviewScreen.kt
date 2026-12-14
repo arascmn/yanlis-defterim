@@ -43,7 +43,7 @@ fun ReviewScreen(
     notebook: Notebook,
     today: Long,
     onAdd: () -> Unit,
-    gridPaper: Boolean = false,
+    cardDesign: Reward? = null,
 ) {
     if (entries == null) {
         LoadingPage()
@@ -84,7 +84,7 @@ fun ReviewScreen(
                     current = answered + 1,
                     total = answered + due.size,
                     notebook = notebook,
-                    gridPaper = gridPaper,
+                    cardDesign = cardDesign,
                     modifier = Modifier.weight(1f),
                 ) { result ->
                     if (notebook.review(question, result)) {
@@ -103,7 +103,7 @@ private fun Flashcard(
     current: Int,
     total: Int,
     notebook: Notebook,
-    gridPaper: Boolean,
+    cardDesign: Reward?,
     modifier: Modifier = Modifier,
     onReview: suspend (ReviewResult) -> Unit,
 ) {
@@ -154,9 +154,9 @@ private fun Flashcard(
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             ) {
                 Box {
-                    if (gridPaper) {
+                    if (cardDesign != null) {
                         val line = if (revealed) colors.onTertiaryContainer else colors.onPrimaryContainer
-                        GridPaper(line.copy(alpha = 0.12f), Modifier.matchParentSize())
+                        CardPaper(cardDesign, line.copy(alpha = 0.12f), Modifier.matchParentSize())
                     }
                     Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(

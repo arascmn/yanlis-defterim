@@ -60,7 +60,7 @@ class UsabilityTest {
             val entry = question(2, "Yalnızca arka yüzde")
             compose.setContent {
                 NotebookTheme {
-                    ReviewScreen(listOf(entry), notebook, entry.dueDay!!, {}, gridPaper = true)
+                    ReviewScreen(listOf(entry), notebook, entry.dueDay!!, {}, cardDesign = Reward.GRID_PAPER)
                 }
             }
 

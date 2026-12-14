@@ -1,6 +1,7 @@
 package tr.yanlisdefterim
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,7 +40,7 @@ fun AppearanceScreen(saves: Long?, appearance: Appearance, settings: AppearanceS
                 reward = reward,
                 unlocked = saves >= reward.threshold,
                 selected = appearance.selected(reward),
-                onSelect = { settings.select(reward, !appearance.selected(reward), saves) },
+                onSelect = { settings.toggle(reward, saves) },
             )
         }
     }
@@ -56,7 +57,7 @@ fun RewardProgressCard(saves: Long, onOpen: (() -> Unit)? = null) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("Görünüm ödülleri", style = MaterialTheme.typography.titleMedium)
             if (next == null) {
-                Text("İki görünüm de açıldı.", style = MaterialTheme.typography.bodyMedium)
+                Text("Tüm görünümler açıldı.", style = MaterialTheme.typography.bodyMedium)
             } else {
                 Text("$saves/${next.threshold} kayıt · ${next.label}", style = MaterialTheme.typography.bodyMedium)
                 LinearProgressIndicator(
@@ -75,9 +76,10 @@ fun RewardProgressCard(saves: Long, onOpen: (() -> Unit)? = null) {
 
 @Composable
 private fun RewardPreview(reward: Reward, unlocked: Boolean, selected: Boolean, onSelect: () -> Unit) {
-    val midnight = reward == Reward.MIDNIGHT
-    val preview = if (midnight) Color(0xFF222855) else MaterialTheme.colorScheme.primaryContainer
-    val ink = if (midnight) Color(0xFFE4E6FF) else MaterialTheme.colorScheme.onPrimaryContainer
+    val theme = reward.kind == RewardKind.THEME
+    val colors = if (theme) notebookColors(reward, isSystemInDarkTheme()) else MaterialTheme.colorScheme
+    val preview = if (theme) colors.background else colors.primaryContainer
+    val ink = if (theme) colors.onBackground else colors.onPrimaryContainer
     Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Surface(
@@ -87,20 +89,20 @@ private fun RewardPreview(reward: Reward, unlocked: Boolean, selected: Boolean, 
                 contentColor = ink,
             ) {
                 Box {
-                    if (!midnight) GridPaper(ink.copy(alpha = 0.12f), Modifier.matchParentSize())
+                    if (!theme) CardPaper(reward, ink.copy(alpha = 0.12f), Modifier.matchParentSize())
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         Text(
                             reward.label,
                             style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.semantics { heading() },
                         )
-                        Text(if (midnight) "Uygulama teması" else "Tekrar kartı tasarımı")
+                        Text(reward.kind.label)
                     }
                 }
             }
             if (unlocked) {
                 OutlinedButton(onClick = onSelect, modifier = Modifier.heightIn(min = 48.dp)) {
-                    Text(if (selected) "Varsayılana dön" else if (midnight) "Temayı uygula" else "Kart tasarımını uygula")
+                    Text(if (selected) "Varsayılana dön" else if (theme) "Temayı uygula" else "Kart tasarımını uygula")
                 }
                 if (selected) Text("Kullanımda", style = MaterialTheme.typography.labelMedium)
             } else {
@@ -111,17 +113,27 @@ private fun RewardPreview(reward: Reward, unlocked: Boolean, selected: Boolean, 
 }
 
 @Composable
-fun GridPaper(lineColor: Color, modifier: Modifier = Modifier) {
+fun CardPaper(design: Reward, lineColor: Color, modifier: Modifier = Modifier) {
     Canvas(modifier) {
         val spacing = 19.dp.toPx()
-        var x = spacing
-        while (x < size.width) {
-            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height))
-            x += spacing
+        if (design == Reward.GRID_PAPER) {
+            var x = spacing
+            while (x < size.width) {
+                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height))
+                x += spacing
+            }
         }
         var y = spacing
         while (y < size.height) {
-            drawLine(lineColor, Offset(0f, y), Offset(size.width, y))
+            if (design == Reward.DOT_PAPER) {
+                var x = spacing
+                while (x < size.width) {
+                    drawCircle(lineColor, 1.dp.toPx(), Offset(x, y))
+                    x += spacing
+                }
+            } else {
+                drawLine(lineColor, Offset(0f, y), Offset(size.width, y))
+            }
             y += spacing
         }
     }
