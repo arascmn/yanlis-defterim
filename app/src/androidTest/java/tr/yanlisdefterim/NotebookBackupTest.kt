@@ -208,6 +208,36 @@ class NotebookBackupTest {
         }
     }
 
+    @Test
+    fun examTemplatesAndResultsSurviveBackupAndDeduplicateOnRepeatImport() = runBlocking {
+        val source = notebook("exam-source")
+        val destination = notebook("exam-target")
+        val template = ExamTemplate("custom", "Okul denemesi", 3, listOf(ExamSection("Fen", 20)))
+        val result = ExamResult("attempt", template, "Ocak denemesi", 20820, listOf(ExamAnswers(11, 6)))
+        source.exams.addTemplate(template)
+        source.exams.save(result)
+        val output = ByteArrayOutputStream()
+        source.backup.exportTo { output }
+        val bytes = output.toByteArray()
+
+        val prepared = destination.backup.prepareImport { bytes.inputStream() }
+        try {
+            assertEquals(ImportResult(0, 0, 0, 1, 1), prepared.preview)
+            assertTrue(destination.exams.snapshot().results.isEmpty())
+            assertEquals(prepared.preview, destination.backup.applyImport(prepared))
+        } finally {
+            prepared.close()
+        }
+        assertEquals(listOf(template), destination.exams.snapshot().templates)
+        assertEquals(listOf(result), destination.exams.snapshot().results)
+
+        destination.exams.save(result.copy(name = "Düzenlenen deneme"))
+        assertEquals(ImportResult(0, 0, 0), destination.backup.importFrom { bytes.inputStream() })
+        assertEquals("Düzenlenen deneme", destination.exams.snapshot().results.single().name)
+        destination.exams.delete(result.id)
+        assertTrue(destination.exams.snapshot().results.isEmpty())
+    }
+
     private fun notebook(folder: String): Fixture {
         val data = File(root, folder).apply { mkdirs() }
         val storage = object : ContextWrapper(context) {
@@ -217,7 +247,7 @@ class NotebookBackupTest {
         val database = Room.inMemoryDatabaseBuilder(context, NotebookDatabase::class.java).build()
             .also(databases::add)
         val photos = QuestionPhotos(storage)
-        return Fixture(Notebook(database, photos), NotebookBackup(database, photos, storage.cacheDir))
+        return Fixture(Notebook(database, photos), NotebookBackup(database, photos, storage.cacheDir), ExamStore(database))
     }
 
     private fun draft(photo: String? = null) = Draft(
@@ -232,5 +262,5 @@ class NotebookBackupTest {
         stagedPhoto = photo,
     )
 
-    private data class Fixture(val notebook: Notebook, val backup: NotebookBackup)
+    private data class Fixture(val notebook: Notebook, val backup: NotebookBackup, val exams: ExamStore)
 }

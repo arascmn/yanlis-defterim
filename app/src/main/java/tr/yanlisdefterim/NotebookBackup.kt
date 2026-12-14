@@ -18,7 +18,7 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 private const val FORMAT = "yanlis-defterim"
-private const val BACKUP_VERSION = 2
+private const val BACKUP_VERSION = 3
 private const val MANIFEST = "notebook.json"
 private const val MANIFEST_LIMIT = 8L * 1024 * 1024
 private const val PHOTO_LIMIT = 32L * 1024 * 1024
@@ -28,7 +28,13 @@ class BackupException(val reason: Reason) : IOException(reason.name) {
     enum class Reason { INVALID_ARCHIVE, NEWER_FORMAT, MISSING_PHOTO, FILE_TOO_LARGE }
 }
 
-data class ImportResult(val added: Int, val kept: Int, val photosRecovered: Int)
+data class ImportResult(
+    val added: Int,
+    val kept: Int,
+    val photosRecovered: Int,
+    val examResultsAdded: Int = 0,
+    val examTemplatesAdded: Int = 0,
+)
 
 class PreparedImport internal constructor(internal val file: File, val preview: ImportResult) {
     fun close() { file.delete() }
@@ -40,6 +46,7 @@ class NotebookBackup(
     private val cacheDir: File,
 ) {
     private val dao = database.questions()
+    private val exams = ExamStore(database)
 
     suspend fun exportTo(openDestination: () -> OutputStream): Int = withContext(Dispatchers.IO) {
         val job = coroutineContext
@@ -48,12 +55,15 @@ class NotebookBackup(
             val rows = database.withTransaction {
                 val questions = dao.allForBackup()
                 val reviews = dao.reviewsForBackup().groupBy(ReviewEvent::questionId)
+                val examNotebook = exams.snapshot()
+                val hasExams = examNotebook.templates.isNotEmpty() || examNotebook.results.isNotEmpty()
                 val manifest = JSONObject()
                     .put("format", FORMAT)
-                    .put("version", BACKUP_VERSION)
+                    .put("version", if (hasExams) BACKUP_VERSION else 2)
                     .put("lifetimeSaves", dao.saveCount())
                     .put("reviewCredits", dao.reviewCredits())
                     .put("questions", JSONArray(questions.map { it.toJson(reviews[it.id].orEmpty()) }))
+                    .apply { if (hasExams) put("examNotebook", examNotebook.toJson()) }
                     .toString().toByteArray(Charsets.UTF_8)
                 if (manifest.size > MANIFEST_LIMIT) throw BackupException(BackupException.Reason.FILE_TOO_LARGE)
                 ZipOutputStream(temporary.outputStream().buffered()).use { zip ->
@@ -113,7 +123,13 @@ class NotebookBackup(
                 val repaired = archive.questions.count { record ->
                     existing[record.question.backupKey]?.let { shouldRestorePhoto(record, it) } == true
                 }
-                ImportResult(archive.questions.size - kept, kept, repaired)
+                val currentExams = exams.snapshot()
+                val mergedExams = currentExams.merge(archive.examNotebook)
+                ImportResult(
+                    archive.questions.size - kept, kept, repaired,
+                    mergedExams.results.size - currentExams.results.size,
+                    mergedExams.templates.size - currentExams.templates.size,
+                )
             }
             PreparedImport(temporary, preview)
         } catch (error: Exception) {
@@ -155,7 +171,8 @@ class NotebookBackup(
                 val expected = questions.filter { it.hasPhoto }.map { photoEntry(it.question.backupKey) }.toSet()
                 check(names.toSet() == expected + MANIFEST)
                 check(expected.all { name -> zip.getEntry(name).size in 1..PHOTO_LIMIT })
-                return Archive(file, questions, saves, credits)
+                val examNotebook = if (version >= 3) json.getJSONObject("examNotebook").toExamNotebook() else ExamNotebook()
+                return Archive(file, questions, saves, credits, examNotebook)
             }
         } catch (error: BackupException) {
             throw error
@@ -192,7 +209,14 @@ class NotebookBackup(
                 dao.initializeSaveCount()
                 dao.preserveSaveCount(maxOf(archive.saves, dao.questionCount()))
                 dao.preserveReviewCredits(maxOf(archive.credits, dao.solvedReviewCount()))
-                ImportResult(added, kept, repaired)
+                val currentExams = exams.snapshot()
+                val mergedExams = currentExams.merge(archive.examNotebook)
+                exams.import(archive.examNotebook)
+                ImportResult(
+                    added, kept, repaired,
+                    mergedExams.results.size - currentExams.results.size,
+                    mergedExams.templates.size - currentExams.templates.size,
+                )
             }
         } catch (error: Exception) {
             copied.forEach { photos.saved(it).delete() }
@@ -236,6 +260,7 @@ private data class Archive(
     val questions: List<QuestionFromArchive>,
     val saves: Long,
     val credits: Long,
+    val examNotebook: ExamNotebook,
 )
 
 private data class QuestionFromArchive(
