@@ -232,6 +232,10 @@ class NotebookBackupTest {
         }
         assertEquals(listOf(template), destination.exams.snapshot().templates)
         assertEquals(listOf(result, unscored), destination.exams.snapshot().results)
+        assertEquals(
+            listOf(ExamScore(386.25, ExamScoreKind.REPORTED), ExamScore(225.0, ExamScoreKind.CUSTOM)),
+            destination.exams.snapshot().results.map(ExamResult::displayScore),
+        )
 
         destination.exams.save(result.copy(name = "Düzenlenen deneme"))
         assertEquals(ImportResult(0, 0, 0), destination.backup.importFrom { bytes.inputStream() })

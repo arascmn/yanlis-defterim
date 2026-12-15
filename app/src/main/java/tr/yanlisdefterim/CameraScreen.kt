@@ -1,6 +1,7 @@
 package tr.yanlisdefterim
 
 import android.content.Context
+import android.view.ViewOutlineProvider
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -11,13 +12,13 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBarsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Button
@@ -35,6 +36,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -95,27 +97,29 @@ fun CameraScreen(photos: QuestionPhotos, feedback: String?, onClose: () -> Unit,
         }
 
         Surface(color = Color(0xFF1B1D2A), contentColor = Color.White) {
-            Box(Modifier.fillMaxSize().systemBarsPadding()) {
-                AndroidView(factory = { camera.preview }, modifier = Modifier.fillMaxSize())
-                if (ready) {
-                    Box(
-                        Modifier.align(Alignment.Center).padding(horizontal = 24.dp).fillMaxWidth()
-                            .heightIn(min = 230.dp).border(2.dp, Color.White.copy(alpha = 0.8f), RoundedCornerShape(24.dp)),
-                    )
-                }
+            Column(Modifier.fillMaxSize().systemBarsPadding()) {
                 FilledTonalIconButton(
                     onClick = close,
                     enabled = !saving,
-                    modifier = Modifier.align(Alignment.TopStart).padding(14.dp).size(48.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp).size(48.dp),
                 ) { Icon(Icons.Default.Close, contentDescription = "Kamerayı kapat") }
 
+                Box(
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(Modifier.aspectRatio(4f / 3f).clipToBounds()) {
+                        AndroidView(factory = { camera.preview }, modifier = Modifier.matchParentSize())
+                        if (ready) Box(Modifier.matchParentSize().border(2.dp, Color.White.copy(alpha = 0.8f)))
+                    }
+                }
                 Surface(
-                    modifier = Modifier.align(Alignment.BottomCenter).padding(16.dp).fillMaxWidth(),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth(),
                     color = MaterialTheme.colorScheme.surfaceContainer,
                     shape = MaterialTheme.shapes.extraLarge,
                 ) {
                     Column(
-                        Modifier.padding(16.dp),
+                        Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -167,10 +171,14 @@ private class NotebookCamera(context: Context) {
     val controller = LifecycleCameraController(context).apply {
         cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
         setEnabledUseCases(CameraController.IMAGE_CAPTURE)
+        imageCaptureMode = ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
     }
     val preview = PreviewView(context).apply {
         implementationMode = PreviewView.ImplementationMode.COMPATIBLE
-        scaleType = PreviewView.ScaleType.FIT_CENTER
+        scaleType = PreviewView.ScaleType.FILL_CENTER
+        // The preview's transformed TextureView can extend past its Compose layout.
+        outlineProvider = ViewOutlineProvider.BOUNDS
+        clipToOutline = true
     }
     var pending: File? = null
 

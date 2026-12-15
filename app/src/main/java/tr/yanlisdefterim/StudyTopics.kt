@@ -10,13 +10,33 @@ data class TopicProgress(
     val due: Int,
 )
 
-private fun Question.topicKey() = subject + "/" + searchKey(topic)
+internal fun Question.topicKey() = subject + "/" + searchKey(topic)
 
-internal fun recentMistakes(reviews: List<ReviewEvent>, today: Long): Map<Long, Int> =
-    reviews.asSequence()
-        .filter { it.result == ReviewResult.AGAIN.name && it.day in (today - 29)..today }
-        .distinctBy { it.questionId to it.day }
-        .groupingBy(ReviewEvent::questionId).eachCount()
+internal data class StudyReviewSummary(val recentMisses: Map<Long, Int>, val unresolvedMisses: Map<Long, Int>)
+
+internal fun summarizeStudyReviews(reviews: List<ReviewEvent>, today: Long): StudyReviewSummary {
+    val window = (today - 29)..today
+    val solvedDays = mutableMapOf<Long, Long>()
+    val missDays = mutableMapOf<Long, MutableSet<Long>>()
+    for (review in reviews) {
+        if (review.day !in window) continue
+        when (review.result) {
+            ReviewResult.SOLVED.name -> {
+                solvedDays[review.questionId] = maxOf(solvedDays[review.questionId] ?: Long.MIN_VALUE, review.day)
+            }
+            ReviewResult.AGAIN.name -> missDays.getOrPut(review.questionId) { mutableSetOf() }.add(review.day)
+        }
+    }
+    val recent = mutableMapOf<Long, Int>()
+    val unresolved = mutableMapOf<Long, Int>()
+    for ((id, days) in missDays) {
+        recent[id] = days.size
+        val solvedDay = solvedDays[id] ?: Long.MIN_VALUE
+        val count = days.count { it >= solvedDay }
+        if (count > 0) unresolved[id] = count
+    }
+    return StudyReviewSummary(recent, unresolved)
+}
 
 internal fun topicProgress(cards: List<Question>, misses: Map<Long, Int>, today: Long): List<TopicProgress> =
     cards.groupBy(Question::topicKey).map { (key, group) ->
@@ -24,7 +44,7 @@ internal fun topicProgress(cards: List<Question>, misses: Map<Long, Int>, today:
         TopicProgress(
             key, first.subject, first.topic.ifBlank { "Konu eklenmemiş" }, group,
             group.filter { it.hasAnswer && misses.getOrDefault(it.id, 0) >= 2 },
-            group.count { !it.hasAnswer }, dueQuestions(group, today).size,
+            group.count { !it.hasAnswer }, group.count { it.isDue(today) },
         )
     }.sortedWith(compareByDescending<TopicProgress> { it.difficult.size }.thenByDescending { it.due }
         .thenBy { searchKey(it.label) })

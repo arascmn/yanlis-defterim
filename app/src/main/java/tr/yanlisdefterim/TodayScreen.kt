@@ -54,6 +54,7 @@ fun TodayScreen(
     onStudy: (() -> Unit)? = null,
     credits: Long = 0,
     hasPhotoDraft: Boolean = false,
+    onSelfTest: (() -> Unit)? = null,
 ) {
     if (entries == null) {
         LoadingPage()
@@ -119,7 +120,7 @@ fun TodayScreen(
                             Text("Oturuma devam et")
                         }
                     } else if (due.isNotEmpty()) {
-                        ReviewChoices(due.size, onReview)
+                        ReviewChoices(due.size, onStart = onReview)
                     }
                     if (due.isEmpty()) {
                         QuickAddActions(onCamera, onAdd, hasPhotoDraft)
@@ -128,6 +129,12 @@ fun TodayScreen(
             }
         }
         if (due.isNotEmpty()) QuickAddActions(onCamera, onAdd, hasPhotoDraft)
+        if (onSelfTest != null) {
+            OutlinedButton(
+                onClick = onSelfTest,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            ) { Text("Kendini Sına") }
+        }
         if (onStudy != null) {
             OutlinedButton(onClick = onStudy, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Genel Bakış")

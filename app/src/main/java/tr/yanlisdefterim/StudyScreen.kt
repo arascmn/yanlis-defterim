@@ -1,5 +1,6 @@
 package tr.yanlisdefterim
 
+import android.content.Context
 import android.content.Intent
 
 import androidx.compose.foundation.layout.Arrangement
@@ -34,11 +35,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -53,34 +57,51 @@ fun StudyScreen(
     today: Long,
     onOpen: (Long) -> Unit,
     onPractice: (List<Question>) -> Unit,
+    onCoachStart: (List<Question>, Boolean) -> Unit,
+    onAdd: () -> Unit,
     resumeReview: (() -> Unit)?,
+    reviewBusy: Boolean = false,
+    reviewError: String? = null,
 ) {
     if (entries == null) {
         LoadingPage()
         return
     }
-    var subject by rememberSaveable { mutableStateOf("") }
     var showTeacherList by rememberSaveable { mutableStateOf(false) }
     var previewTeacherList by rememberSaveable { mutableStateOf(false) }
     var noteIds by rememberSaveable { mutableStateOf(arrayListOf<Long>()) }
     var mixedTopics by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val context = LocalContext.current
-    val dailyPlan = remember(entries, reviews, today) { dailyStudyPlan(entries, reviews, today) }
-    val cards = entries.filter { subject.isEmpty() || it.subject == subject }
-    val answered = cards.filter(Question::hasAnswer)
-    val byId = cards.associateBy(Question::id)
-    val history = reviews.filter { it.questionId in byId }
-    val misses = recentMistakes(history, today)
-    val topics = topicProgress(cards, misses, today)
-    val difficult = topics.flatMap(TopicProgress::difficult).sortedByDescending { misses[it.id] }
-    val mathTopics = topics.filter { it.subject == Subject.MATEMATIK.name &&
-        it.cards.any { card -> card.hasAnswer && card.topic.isNotBlank() } }
-    val mixed = mixedPractice(mathTopics.filter { it.key in mixedTopics })
-    val laterSuccesses = laterSuccessesThisWeek(history, today)
-    val askTeacher = (difficult + cards.filterNot(Question::hasAnswer)).take(20)
-    val practice = answered.sortedWith(
-        compareByDescending<Question> { misses.getOrDefault(it.id, 0) }.thenByDescending(Question::id),
-    ).take(PRACTICE_LIMIT)
+    val coachSettings = remember(context) { context.getSharedPreferences("study-coach", Context.MODE_PRIVATE) }
+    var subject by remember(coachSettings) {
+        mutableStateOf(coachSettings.getString("subject", "").orEmpty())
+    }
+    var budget by remember(coachSettings) {
+        mutableStateOf(StudyBudget.fromMinutes(coachSettings.getInt("minutes", StudyBudget.STANDARD.minutes)))
+    }
+    val signals = remember(reviews, today) { summarizeStudyReviews(reviews, today) }
+    val cards = remember(entries, subject) { if (subject.isEmpty()) entries else entries.filter { it.subject == subject } }
+    val dailyPlan = remember(cards, signals, today) { dailyStudyPlan(cards, signals.unresolvedMisses, today) }
+    val answered = remember(cards) { cards.filter(Question::hasAnswer) }
+    val byId = remember(cards) { cards.associateBy(Question::id) }
+    val history = remember(reviews, byId) { reviews.filter { it.questionId in byId } }
+    val misses = signals.recentMisses
+    val topics = remember(cards, misses, today) { topicProgress(cards, misses, today) }
+    val difficult = remember(topics, misses) {
+        topics.flatMap(TopicProgress::difficult).sortedByDescending { misses[it.id] }
+    }
+    val mathTopics = remember(topics) {
+        topics.filter { it.subject == Subject.MATEMATIK.name &&
+            it.cards.any { card -> card.hasAnswer && card.topic.isNotBlank() } }
+    }
+    val mixed = remember(mathTopics, mixedTopics) { mixedPractice(mathTopics.filter { it.key in mixedTopics }) }
+    val laterSuccesses = remember(history, today) { laterSuccessesThisWeek(history, today) }
+    val askTeacher = remember(difficult, cards) { (difficult + cards.filterNot(Question::hasAnswer)).take(20) }
+    val practice = remember(answered, misses) {
+        answered.sortedWith(
+            compareByDescending<Question> { misses.getOrDefault(it.id, 0) }.thenByDescending(Question::id),
+        ).take(PRACTICE_LIMIT)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -88,10 +109,18 @@ fun StudyScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            DailyStudyPlanCard(dailyPlan, onOpen, onPractice, resumeReview)
-        }
-        item {
-            SubjectFilter(subject) { subject = it }
+            DailyStudyPlanCard(
+                dailyPlan.forBudget(budget), subject, budget, onOpen, onCoachStart, onAdd, resumeReview,
+                reviewBusy, reviewError,
+                onSubject = { choice ->
+                    subject = choice
+                    coachSettings.edit { putString("subject", choice) }
+                },
+                onBudget = { choice ->
+                    budget = choice
+                    coachSettings.edit { putInt("minutes", choice.minutes) }
+                },
+            )
         }
         if (cards.isEmpty()) {
             item { EmptyPanel("Bu derste soru yok", "Soru eklediğinde çalışma özetin burada görünecek.") }
@@ -101,21 +130,22 @@ fun StudyScreen(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StudyHeading("Ders özeti")
                 Text("${cards.size} kayıtlı soru · ${answered.count { it.dueDay == null }} öğrenildi")
-                Text("${dueQuestions(cards, today).size} tekrar hazır · ${cards.size - answered.size} cevap bekliyor")
+                Text("${dailyPlan.dueCount} tekrar hazır · ${cards.size - answered.size} cevap bekliyor")
                 StudyHeading("Son 7 gün")
                 Text("$laterSuccesses soru daha sonraki bir günde çözüldü.")
                 Text("${topics.count { it.difficult.isNotEmpty() }} konu son 30 günde yeniden zorladı.")
             }
         }
-        if (practice.isNotEmpty() || resumeReview != null) {
+        if (practice.isNotEmpty() && resumeReview == null) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     StudyHeading("Sınav provası")
                     Text("Cevaplı kartları çalış. Normal tekrar tarihlerin aynı kalır.")
                     Button(
-                        onClick = resumeReview ?: { onPractice(practice) },
+                        onClick = { onPractice(practice) },
+                        enabled = !reviewBusy,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (resumeReview != null) "Oturuma devam et" else "${practice.size} kartla prova yap") }
+                    ) { Text("${practice.size} kartla prova yap") }
                 }
             }
         }
@@ -152,7 +182,7 @@ fun StudyScreen(
                     }
                     OutlinedButton(
                         onClick = { onPractice(mixed) },
-                        enabled = mixed.isNotEmpty() && resumeReview == null,
+                        enabled = mixed.isNotEmpty() && resumeReview == null && !reviewBusy,
                     ) { Text(if (mixed.isEmpty()) "Karışık prova başlat" else "${mixed.size} kartla karışık prova") }
                 }
             }
@@ -162,7 +192,7 @@ fun StudyScreen(
                 StudyHeading("Zayıf konular")
                 Button(
                     onClick = { onPractice(difficult.take(PRACTICE_LIMIT)) },
-                    enabled = resumeReview == null,
+                    enabled = resumeReview == null && !reviewBusy,
                 ) { Text("Zorlandığım kartları çalış") }
             }
             items(difficult.take(5), key = { "difficult-${it.id}" }) { card ->
@@ -264,60 +294,113 @@ fun StudyScreen(
 
 @Composable
 private fun DailyStudyPlanCard(
-    plan: List<DailyStudyBlock>,
+    plan: DailyStudyPlan,
+    subject: String,
+    budget: StudyBudget,
     onOpen: (Long) -> Unit,
-    onPractice: (List<Question>) -> Unit,
+    onStart: (List<Question>, Boolean) -> Unit,
+    onAdd: () -> Unit,
     resumeReview: (() -> Unit)?,
+    busy: Boolean,
+    error: String?,
+    onSubject: (String) -> Unit,
+    onBudget: (StudyBudget) -> Unit,
 ) {
     Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             StudyHeading("Bugünün çalışma planı")
-            if (plan.isEmpty()) {
-                Text("İlk yanlış sorunu kaydettiğinde burada sana özel bir plan oluşacak.")
-            } else {
-                Text("Yaklaşık ${plan.sumOf(DailyStudyBlock::minutes)} dakika")
-                Text("Konular, kayıtlı yanlışların ve son 30 gündeki tekrar sonuçlarına göre sıralanır.")
-                if (resumeReview != null) {
-                    Button(onClick = resumeReview) { Text("Oturuma devam et") }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (resumeReview != null) {
+                Text("Başladığın oturum kaldığın yerden hazır.")
+                Button(onClick = resumeReview, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Oturuma devam et")
                 }
-                plan.forEachIndexed { index, block ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        StudyHeading("${index + 1}. ${block.topic.label}")
-                        Text("${Subject.labelFor(block.topic.subject)} · yaklaşık ${block.minutes} dk")
-                        Text("${block.topic.cards.size} kayıtlı yanlış · son 30 günde ${block.recentMisses} zorlanma")
-                        if (block.cards.isEmpty()) {
-                            Text("Önce bir soruyu çöz ve doğru cevabını ekle.")
-                            OutlinedButton(onClick = { onOpen(block.topic.cards.first().id) }) {
-                                Text("Cevap ekle")
-                            }
-                        } else {
-                            Text("${block.cards.size} kartı yeniden çöz. Son 2 dakikada neyi farklı yapacağını not et.")
-                            block.focus?.let { focus ->
-                                Text(when (focus) {
-                                    MistakeType.CONCEPT -> "Başlamadan önce kullanacağın kuralı kendi cümlenle açıkla."
-                                    MistakeType.READING -> "Soruda verilenleri ve isteneni ayrı ayrı işaretle."
-                                    MistakeType.CALCULATION -> "Çözümden sonra işlemleri bir kez kontrol et."
-                                    MistakeType.TIME -> "Her karta ayırdığın süreyi not et. Takıldığın adımı belirle."
-                                    MistakeType.GUESS -> "Cevabı seçmeden önce nedenini bir cümleyle açıkla."
-                                })
-                            }
-                            OutlinedButton(
-                                onClick = { onPractice(block.cards) },
-                                enabled = resumeReview == null,
-                            ) {
-                                val label = if (block.topic.cards.first().topic.isBlank()) {
-                                    "${Subject.labelFor(block.topic.subject)} sorularını çalış"
-                                } else {
-                                    "${block.topic.label} konusunu çalış"
-                                }
-                                Text(label)
+            }
+            SubjectFilter(subject, onSubject)
+            if (resumeReview != null) return@Column
+
+            if (plan.cards.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudyBudget.entries.forEach { choice ->
+                        FilterChip(
+                            selected = budget == choice,
+                            onClick = { onBudget(choice) },
+                            label = { Text("${choice.minutes} dk") },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
+                    }
+                }
+            }
+            val pending = plan.unanswered
+            when {
+                plan.cards.isNotEmpty() -> {
+                    Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                        Text("${plan.cards.size} kart · yaklaşık ${plan.minutes} dk",
+                            style = MaterialTheme.typography.titleSmall)
+                        Text(plan.reason())
+                        if (!plan.practice) {
+                            val topics = plan.cards.distinctBy(Question::topicKey)
+                            val extra = topics.size - 3
+                            val preview = topics.take(3).map { it.coachTopicLabel(showSubject = subject.isEmpty()) }
+                                .let { if (extra > 0) it + "+$extra konu" else it }
+                            Text(preview.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+                            if (plan.remainingDue > 0) {
+                                Text("Bu oturumdan sonra ${plan.remainingDue} kart sırada kalacak.")
                             }
                         }
+                    }
+                    Button(
+                        onClick = { onStart(plan.cards, plan.practice) },
+                        enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("Çalışmaya başla") }
+                }
+                pending != null -> {
+                    Text("Hazır kart yok. ${pending.title} sorusuna cevap ekleyerek başlayabilirsin.")
+                    OutlinedButton(onClick = { onOpen(pending.id) }, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text("Cevap ekle")
+                    }
+                }
+                else -> {
+                    val nextDue = plan.nextDueDay
+                    Text(when {
+                        nextDue != null -> "Sıradaki tekrar: ${LocalDate.ofEpochDay(nextDue).format(historyDate)}."
+                        subject.isNotEmpty() -> "Bu ders için bugün hazır kart yok."
+                        else -> "Bugün için hazır bir öneri yok. Yeni bir yanlış soruyu defterine ekleyebilirsin."
+                    })
+                    if (subject.isNotEmpty()) {
+                        OutlinedButton(onClick = { onSubject("") }, modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text("Tüm derslere bak")
+                        }
+                    } else if (nextDue == null) {
+                        OutlinedButton(onClick = onAdd, modifier = Modifier.heightIn(min = 48.dp)) { Text("Soru ekle") }
                     }
                 }
             }
         }
     }
+}
+
+private fun DailyStudyPlan.reason(): String {
+    if (practice) {
+        val card = cards.first()
+        val topic = card.coachTopicLabel(showSubject = true)
+        return "Bugün zamanı gelen kart yok. $topic için son 30 günde zorlandığın kartları çalışabilirsin. " +
+            "Tekrar tarihlerin aynı kalır."
+    }
+    val due = "${cards.size} kartın tekrar zamanı geldi."
+    return if (repeatedCards == 0) due else {
+        val topic = cards.first().coachTopicLabel(showSubject = true)
+        val reason = if (repeatedCards == 1) "Bu kartta farklı günlerde zorlandın."
+            else "${repeatedCards} kartta farklı günlerde zorlandığın için bu kartlar öne alındı."
+        "$due Önce $topic. $reason"
+    }
+}
+
+private fun Question.coachTopicLabel(showSubject: Boolean): String {
+    val subjectLabel = Subject.labelFor(subject)
+    if (topic.isBlank()) return subjectLabel
+    return if (showSubject) "$subjectLabel / $topic" else topic
 }
 
 private fun Question.shareableNote(): String =

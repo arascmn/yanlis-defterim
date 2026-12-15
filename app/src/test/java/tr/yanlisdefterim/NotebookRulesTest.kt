@@ -84,7 +84,7 @@ class NotebookRulesTest {
             ReviewEvent("e", 2, localDay, ReviewResult.AGAIN.name),
             ReviewEvent("f", 1, localDay, ReviewResult.SOLVED.name),
         )
-        val topics = topicProgress(cards, recentMistakes(reviews, localDay), localDay)
+        val topics = topicProgress(cards, summarizeStudyReviews(reviews, localDay).recentMisses, localDay)
         assertEquals(listOf(1L), topics.first().difficult.map(Question::id))
         assertEquals(1, topics.single { it.label == "Geometri" }.unanswered)
         assertEquals(listOf(1L, 3L, 2L), mixedPractice(topics).map(Question::id))
@@ -93,24 +93,57 @@ class NotebookRulesTest {
     }
 
     @Test
-    fun dailyPlanPrioritizesRecentMistakesAndLimitsTopicsAndCards() {
-        val fractions = (1L..4L).map { question(it, localDay).copy(topic = "Kesirler") }
-        val geometry = question(5, localDay).copy(topic = "Geometri", mistakeType = MistakeType.READING.name)
-        val pending = question(6, null).copy(topic = "Denklemler", correctAnswer = "")
-        val extra = question(7, null).copy(topic = "Yüzdeler", correctAnswer = "")
-        val reviews = (localDay - 2..localDay).map { day ->
-            ReviewEvent("recent-$day", geometry.id, day, ReviewResult.AGAIN.name)
-        } + ReviewEvent("old", extra.id, localDay - 30, ReviewResult.AGAIN.name)
-        val cards = fractions + listOf(geometry, pending, extra)
+    fun coachRanksRepeatedMissesAboveOlderDueCardsAndClearsMissesBeforeSuccess() {
+        val regular = (1L..8L).map { question(it, localDay - 4).copy(topic = "Kesirler") }
+        val geometry = question(9, localDay).copy(topic = "Geometri")
+        val recovered = question(10, localDay - 1)
+        val reviews = listOf(
+            miss(geometry.id, 1), miss(geometry.id, 2), miss(geometry.id, 2).copy(key = "duplicate"),
+            miss(recovered.id, 3), miss(recovered.id, 5),
+            ReviewEvent("solved", recovered.id, localDay - 2, ReviewResult.SOLVED.name),
+        )
+        val summary = summarizeStudyReviews(reviews.shuffled(kotlin.random.Random(1)), localDay)
+        val recommendation = dailyStudyPlan(regular + geometry + recovered, summary.unresolvedMisses, localDay)
 
-        val plan = dailyStudyPlan(cards, reviews, localDay)
-        assertEquals(listOf("Geometri", "Kesirler", "Denklemler"), plan.map { it.topic.label })
-        assertEquals(listOf(1, 3, 0), plan.map { it.cards.size })
-        assertEquals(3, plan.first().recentMisses)
-        assertEquals(MistakeType.READING, plan.first().focus)
-        assertEquals(plan, dailyStudyPlan(cards, reviews, localDay))
-        assertTrue(dailyStudyPlan(emptyList(), reviews, localDay).isEmpty())
+        assertEquals(2, summary.recentMisses[recovered.id])
+        assertFalse(recovered.id in summary.unresolvedMisses)
+        assertEquals(listOf(9L, 1L, 2L, 3L, 4L, 5L, 6L, 7L), recommendation.cards.map(Question::id))
+        assertEquals(1, recommendation.repeatedCards)
+        assertFalse(recommendation.practice)
+        assertEquals(listOf(2, 4, 8), StudyBudget.entries.map { recommendation.forBudget(it).cards.size })
+        assertEquals(listOf(8, 6, 2), StudyBudget.entries.map { recommendation.forBudget(it).remainingDue })
+        assertEquals(listOf(5, 9, 17), StudyBudget.entries.map { recommendation.forBudget(it).minutes })
+        assertEquals(StudyBudget.STANDARD, StudyBudget.fromMinutes(99))
     }
+
+    @Test
+    fun coachCountsMissesOnTheSuccessDateAndRespectsLocalWindow() {
+        val reviews = listOf(
+            miss(1, 29), miss(1, 30), miss(1, -1), miss(2, 1), miss(2, 2),
+            ReviewEvent("same-day-success", 2, localDay - 1, ReviewResult.SOLVED.name),
+        )
+        val summary = summarizeStudyReviews(reviews, localDay)
+        assertEquals(mapOf(1L to 1, 2L to 2), summary.recentMisses)
+        assertEquals(mapOf(1L to 1, 2L to 1), summary.unresolvedMisses)
+    }
+
+    @Test
+    fun coachOffersPracticeByTopicThenAnUnansweredCardAndAnEmptyState() {
+        val first = question(1, localDay + 3).copy(topic = "IŞIK")
+        val second = question(2, null).copy(topic = "ışık")
+        val other = question(3, null).copy(topic = "Kesirler")
+        val incomplete = question(4, null).copy(correctAnswer = "")
+        val cards = listOf(other, second, first, incomplete)
+        val practice = dailyStudyPlan(cards, mapOf(1L to 2, 2L to 1, 3L to 1, 4L to 3), localDay)
+        assertTrue(practice.practice)
+        assertEquals(listOf(first, second), practice.cards)
+        assertEquals(incomplete, dailyStudyPlan(cards, emptyMap(), localDay).unanswered)
+        assertEquals(localDay + 3, dailyStudyPlan(listOf(first, second), emptyMap(), localDay).nextDueDay)
+        assertEquals(DailyStudyPlan(emptyList()), dailyStudyPlan(emptyList(), emptyMap(), localDay))
+    }
+
+    private fun miss(id: Long, daysAgo: Long) =
+        ReviewEvent("miss-$id-$daysAgo", id, localDay - daysAgo, ReviewResult.AGAIN.name)
 
     private fun question(id: Long, dueDay: Long?) = Question(
         id = id,
