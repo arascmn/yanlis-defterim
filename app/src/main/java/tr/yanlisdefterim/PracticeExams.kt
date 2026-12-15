@@ -67,6 +67,8 @@ internal data class ExamResult(
     val wrong get() = answers.sumOf(ExamAnswers::wrong)
     val blank get() = template.questionCount - correct - wrong
     val net get() = answers.sumOf { it.net(template.penaltyDivisor) }
+    val displayScore get() = score?.let { ExamScore(it, ExamScoreKind.REPORTED) }
+        ?: template.calculateScore(answers)
 }
 
 internal data class ExamNotebook(
@@ -81,6 +83,16 @@ internal data class ExamNotebook(
 
 internal fun examSeries(results: List<ExamResult>, template: ExamTemplate): List<ExamResult> =
     results.filter { it.template == template }.sortedBy(ExamResult::day)
+
+internal data class ExamSectionAverage(val name: String, val net: Double, val grade: Double)
+
+internal fun examSectionAverages(template: ExamTemplate, series: List<ExamResult>): List<ExamSectionAverage> {
+    if (series.isEmpty()) return emptyList()
+    return template.sections.mapIndexed { index, section ->
+        val net = series.sumOf { it.answers[index].net(template.penaltyDivisor) } / series.size
+        ExamSectionAverage(section.name, net, (100 * net / section.questions).coerceIn(0.0, 100.0))
+    }
+}
 
 private val enteredScore = Regex("[0-9]{1,3}(?:[,.][0-9]{1,5})?")
 

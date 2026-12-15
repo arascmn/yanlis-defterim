@@ -1,5 +1,6 @@
 package tr.yanlisdefterim
 
+import android.app.ActivityManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
@@ -9,7 +10,10 @@ import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +25,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -35,6 +40,11 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -126,15 +136,20 @@ fun QuestionPhoto(file: File, thumbnail: Boolean = false, modifier: Modifier = M
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         if (bitmap != null) {
-            Image(
-                bitmap = bitmap.asImageBitmap(),
-                contentDescription = "Soru fotoğrafı",
-                contentScale = if (thumbnail) ContentScale.Crop else ContentScale.Fit,
-                modifier = if (thumbnail) Modifier.fillMaxSize() else Modifier
-                    .fillMaxWidth()
-                    .height(230.dp)
-                    .clickable(onClickLabel = "Fotoğrafı büyüt") { expanded = true },
-            )
+            if (thumbnail) {
+                Image(bitmap.asImageBitmap(), "Soru fotoğrafı", Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            } else {
+                BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    val height = (maxWidth * (bitmap.height.toFloat() / bitmap.width)).coerceIn(120.dp, 380.dp)
+                    Image(
+                        bitmap.asImageBitmap(), "Soru fotoğrafı",
+                        Modifier.fillMaxWidth().height(height).clickable(onClickLabel = "Fotoğrafı büyüt") {
+                            expanded = true
+                        },
+                        contentScale = ContentScale.Fit,
+                    )
+                }
+            }
         } else if (preview.loaded && !thumbnail) {
             Text("Fotoğraf açılamadı.", Modifier.padding(18.dp))
         } else {
@@ -146,37 +161,63 @@ fun QuestionPhoto(file: File, thumbnail: Boolean = false, modifier: Modifier = M
 
 @Composable
 private fun ExpandedPhoto(file: File, onClose: () -> Unit) {
-    val preview = loadPreview(file, 2600)
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    val context = LocalContext.current
+    val maxEdge = remember(context) {
+        val lowRam = context.getSystemService(ActivityManager::class.java)?.isLowRamDevice == true
+        if (Build.VERSION.SDK_INT >= 28 && !lowRam) 4096 else 2048
+    }
+    val preview = loadPreview(file, maxEdge)
+    var scale by remember(file) { mutableFloatStateOf(1f) }
+    var offset by remember(file) { mutableStateOf(Offset.Zero) }
+    var viewport by remember { mutableStateOf(IntSize.Zero) }
+
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
                 preview.bitmap?.let { bitmap ->
+                    fun zoom(multiplier: Float, anchor: Offset = Offset.Zero, pan: Offset = Offset.Zero) {
+                        val next = (scale * multiplier).coerceIn(1f, 5f)
+                        val fit = minOf(viewport.width.toFloat() / bitmap.width, viewport.height.toFloat() / bitmap.height)
+                        val maxX = ((bitmap.width * fit * next - viewport.width) / 2).coerceAtLeast(0f)
+                        val maxY = ((bitmap.height * fit * next - viewport.height) / 2).coerceAtLeast(0f)
+                        val moved = anchor + (offset - anchor) * (next / scale) + pan
+                        offset = Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY))
+                        scale = next
+                    }
                     Box(
-                        Modifier.fillMaxSize().pointerInput(file) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                scale = (scale * zoom).coerceIn(1f, 5f)
-                                val maxX = size.width * (scale - 1f) / 2f
-                                val maxY = size.height * (scale - 1f) / 2f
-                                offset = Offset(
-                                    (offset.x + pan.x).coerceIn(-maxX, maxX),
-                                    (offset.y + pan.y).coerceIn(-maxY, maxY),
-                                )
+                        Modifier.fillMaxSize().onSizeChanged { viewport = it }.pointerInput(file, bitmap) {
+                            detectTransformGestures { centroid, pan, factor, _ ->
+                                val center = Offset(size.width / 2f, size.height / 2f)
+                                zoom(factor, centroid - center, pan)
                             }
                         },
                     ) {
                         Image(
-                            bitmap.asImageBitmap(),
-                            contentDescription = "Büyütülmüş soru fotoğrafı",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier.fillMaxSize().graphicsLayer {
+                            bitmap.asImageBitmap(), "Büyütülmüş soru fotoğrafı",
+                            Modifier.fillMaxSize().graphicsLayer {
                                 scaleX = scale
                                 scaleY = scale
                                 translationX = offset.x
                                 translationY = offset.y
                             },
+                            contentScale = ContentScale.Fit,
                         )
+                    }
+                    Surface(
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shape = MaterialTheme.shapes.large,
+                    ) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(onClick = { zoom(1 / 1.6f) }, enabled = scale > 1f,
+                                modifier = Modifier.semantics { contentDescription = "Uzaklaştır" }) { Text("−") }
+                            TextButton(onClick = {
+                                scale = 1f
+                                offset = Offset.Zero
+                            }, enabled = scale > 1f) { Text("Sıfırla") }
+                            TextButton(onClick = { zoom(1.6f) }, enabled = scale < 5f,
+                                modifier = Modifier.semantics { contentDescription = "Yakınlaştır" }) { Text("+") }
+                        }
                     }
                 }
                 if (preview.loaded && preview.bitmap == null) {

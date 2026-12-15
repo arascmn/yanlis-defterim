@@ -155,10 +155,11 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
         }
     }
 
-    fun startReview(cards: List<Question>, length: Int, practice: Boolean = false) {
+    fun startReview(cards: List<Question>, length: Int, practice: Boolean = false, fromCoach: Boolean = false) {
         if (cards.isEmpty()) return
         changeReview {
-            notebook.saveReview(ReviewCheckpoint(ReviewRun(cards.take(length).map(Question::id), practice = practice)))
+            val run = ReviewRun(cards.take(length).map(Question::id), practice = practice, fromCoach = fromCoach)
+            notebook.saveReview(ReviewCheckpoint(run))
             navigator.openTab(Tab.REVIEW)
         }
     }
@@ -166,10 +167,11 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
     val canResumeReview = reviewRun?.let { run ->
         !run.ended && entries?.any { card ->
             card.id in run.remaining && card.hasAnswer &&
-                (run.practice || (card.dueDay != null && card.dueDay <= currentDay.toEpochDay()))
+                (run.practice || card.isDue(currentDay.toEpochDay()))
         } == true
     } == true
     val openAppearance = { navigator.navigate("appearance") { launchSingleTop = true } }
+    val openStudy = { navigator.navigate("study") { launchSingleTop = true } }
     fun showFeedback(receipt: SaveReceipt?) {
         scope.launch {
             feedback.currentSnackbarData?.dismiss()
@@ -214,6 +216,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                             "pending" -> "Cevap bekleyenler"
                             "appearance" -> "Görünümler"
                             "study" -> "Genel Bakış"
+                            "self-test" -> "Kendini Sına"
                             "backup" -> "Yedekleme"
                             else -> if (current?.arguments?.getLong("id") == 0L) "Soru ekle" else "Soruyu düzenle"
                         })
@@ -280,7 +283,8 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         credits = credits,
                         onAppearance = openAppearance,
                         hasPhotoDraft = notebook.photos.recoverDraft() != null,
-                        onStudy = { navigator.navigate("study") { launchSingleTop = true } },
+                        onStudy = openStudy,
+                        onSelfTest = { navigator.navigate("self-test") { launchSingleTop = true } },
                         resumeReview = if (canResumeReview) {
                             { navigator.openTab(Tab.REVIEW) }
                         } else null,
@@ -341,7 +345,9 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         },
                         onExit = { navigator.openTab(Tab.TODAY) },
                         onReset = { changeReview { notebook.saveReview(null) } },
-                        onRetry = { cards -> startReview(cards, cards.size, practice = true) },
+                        onRetry = { cards ->
+                            startReview(cards, cards.size, practice = true, fromCoach = reviewRun?.fromCoach == true)
+                        },
                         onEnd = {
                             checkpoint?.let { active ->
                                 changeReview { notebook.saveReview(active.copy(run = active.run.copy(ended = true))) }
@@ -350,6 +356,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         onAdd = openEditor,
                         onEdit = { id -> navigator.navigate("editor/$id") { launchSingleTop = true } },
                         cardDesign = appearance.card?.takeIf { it.unlocked(saves ?: 0, credits) },
+                        onOpenCoach = openStudy,
                     )
                 }
                 composable(Tab.EXAMS.route) {
@@ -361,10 +368,17 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         entries, reviews, currentDay.toEpochDay(),
                         onOpen = { id -> navigator.navigate("editor/$id") { launchSingleTop = true } },
                         onPractice = { cards -> startReview(cards, cards.size, practice = true) },
+                        onCoachStart = { cards, practice -> startReview(cards, cards.size, practice, fromCoach = true) },
+                        onAdd = openEditor,
                         resumeReview = if (canResumeReview) {
                             { navigator.openTab(Tab.REVIEW) }
                         } else null,
+                        reviewBusy = reviewBusy,
+                        reviewError = reviewError,
                     )
+                }
+                composable("self-test") {
+                    SelfTestScreen(entries, notebook.photos, onAdd = openEditor)
                 }
                 composable("pending") {
                     NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->

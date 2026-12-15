@@ -54,6 +54,7 @@ internal fun ExamResultForm(
     var scoreText by rememberSaveable {
         mutableStateOf(existing?.score?.toBigDecimal()?.stripTrailingZeros()?.toPlainString().orEmpty().replace('.', ','))
     }
+    var showReportedScore by rememberSaveable { mutableStateOf(existing?.score != null) }
     val score = parseExamScore(scoreText)
     val invalidScore = scoreText.isNotBlank() && score == null
     var day by rememberSaveable { mutableStateOf(existing?.day ?: today) }
@@ -67,6 +68,7 @@ internal fun ExamResultForm(
         ExamAnswers(correct[index].toIntOrNull() ?: 0, wrong[index].toIntOrNull() ?: 0)
     }
     val errors = answers.zip(template.sections).map { (counts, section) -> !counts.fits(section) }
+    val automaticScore = template.calculateScore(answers)
     val date = LocalDate.ofEpochDay(day)
     ExamFormPanel(if (existing == null) "Deneme sonucu ekle" else "Deneme sonucunu düzenle", busy, onClose) {
         Text(template.name, style = MaterialTheme.typography.titleMedium)
@@ -80,17 +82,6 @@ internal fun ExamResultForm(
                 datePicker.maxDate = System.currentTimeMillis()
             }.show()
         }, enabled = !busy) { Text("Tarih · ${date.format(examDateFormat)}") }
-        OutlinedTextField(
-            scoreText,
-            { scoreText = it.take(12) },
-            label = { Text("Sonuç belgesindeki puan (isteğe bağlı)") },
-            supportingText = { Text(if (invalidScore) "0 ile 500 arasında bir puan gir." else "Örnek 425,75") },
-            singleLine = true,
-            enabled = !busy,
-            isError = invalidScore,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth(),
-        )
         Text("Doğru veya yanlış alanı boşsa 0 sayılır. Boş soru sayısı otomatik hesaplanır.")
         template.sections.forEachIndexed { index, section ->
             val counts = answers[index]
@@ -108,6 +99,31 @@ internal fun ExamResultForm(
             } else {
                 Text("Boş ${section.questions - counts.correct - counts.wrong} · Net ${formatNet(counts.net(template.penaltyDivisor))}")
             }
+        }
+        if (errors.none { it }) {
+            if (automaticScore != null) {
+                Text(automaticScore.text, style = MaterialTheme.typography.titleMedium)
+            } else {
+                Text(tytScoreMinimum)
+            }
+        }
+        Text(template.scoreExplanation, style = MaterialTheme.typography.bodySmall)
+        if (showReportedScore) {
+            OutlinedTextField(
+                scoreText,
+                { scoreText = it.take(12) },
+                label = { Text("Belge puanı (isteğe bağlı)") },
+                supportingText = {
+                    Text(if (invalidScore) "0 ile 500 arasında bir puan gir." else "Doluysa grafikte bu puan kullanılır.")
+                },
+                singleLine = true,
+                enabled = !busy,
+                isError = invalidScore,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            TextButton(onClick = { showReportedScore = true }, enabled = !busy) { Text("Belge puanı ekle") }
         }
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
         Button(

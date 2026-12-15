@@ -275,10 +275,12 @@ class NotebookPersistenceTest {
     }
 
     @Test
-    fun reviewProgressAndUndoSurviveClosingTheDatabaseWithoutDuplicateRatings() = runBlocking {
+    fun coachReviewProgressAndUndoSurviveClosingTheDatabaseWithoutDuplicateRatings() = runBlocking {
         repeat(5) { notebook.save(null, draft().copy(prompt = "Soru $it")) }
-        val cards = dueQuestions(notebook.questions.first(), rules.today())
-        val initial = ReviewRun(cards.map(Question::id))
+        val summary = summarizeStudyReviews(notebook.reviews.first(), rules.today())
+        val cards = dailyStudyPlan(notebook.questions.first(), summary.unresolvedMisses, rules.today())
+            .forBudget(StudyBudget.EXTENDED).cards
+        val initial = ReviewRun(cards.map(Question::id), fromCoach = true)
         val first = cards.first()
         val advanced = initial.advance(first.id, ReviewResult.AGAIN)
         notebook.saveReview(ReviewCheckpoint(initial))
@@ -303,6 +305,34 @@ class NotebookPersistenceTest {
         assertEquals(5, requireNotNull(notebook.activeReview.first()).run.reviewed)
         assertTrue(requireNotNull(notebook.activeReview.first()).run.remaining.isEmpty())
         assertEquals(5, notebook.reviews.first().size)
+    }
+
+    @Test
+    fun reviewCheckpointsFromBeforeCoachSessionsStillOpen() {
+        val previous = """{"remaining":[5,9],"reviewed":1,"practice":false,"ended":false,"missed":[],"lastId":2,"receipt":null}"""
+        val restored = requireNotNull(ReviewCheckpoint.decode(previous))
+        assertEquals(ReviewRun(listOf(5L, 9L), reviewed = 1, lastRatedId = 2), restored.run)
+    }
+
+    @Test
+    fun optionalCoachPracticeKeepsTheExistingReviewDateAndHistory() = runBlocking {
+        notebook.save(null, draft().copy(prompt = "Prova sorusu"))
+        val card = notebook.questions.first().single()
+        assertNotNull(notebook.rate(card, ReviewResult.AGAIN))
+        val scheduled = requireNotNull(notebook.find(card.id))
+        val history = notebook.reviews.first()
+        val summary = summarizeStudyReviews(history, rules.today())
+        val plan = dailyStudyPlan(listOf(scheduled), summary.unresolvedMisses, rules.today())
+
+        assertTrue(plan.practice)
+        assertEquals(listOf(scheduled), plan.cards)
+        val run = ReviewRun(plan.cards.map(Question::id), practice = plan.practice)
+        notebook.saveReview(ReviewCheckpoint(run.advance(card.id, ReviewResult.SOLVED)))
+        database.close()
+        openDatabase()
+        assertEquals(scheduled, notebook.find(card.id))
+        assertEquals(history, notebook.reviews.first())
+        assertEquals(1, requireNotNull(notebook.activeReview.first()).run.reviewed)
     }
 
     private fun openDatabase() {

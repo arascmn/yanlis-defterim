@@ -8,6 +8,7 @@ data class ReviewCheckpoint(val run: ReviewRun, val lastRating: ReviewReceipt? =
         .put("remaining", JSONArray(run.remaining))
         .put("reviewed", run.reviewed)
         .put("practice", run.practice)
+        .put("fromCoach", run.fromCoach)
         .put("ended", run.ended)
         .put("missed", JSONArray(run.missed))
         .put("lastId", run.lastRatedId ?: JSONObject.NULL)
@@ -30,6 +31,7 @@ data class ReviewCheckpoint(val run: ReviewRun, val lastRating: ReviewReceipt? =
                 ended = json.getBoolean("ended"),
                 missed = json.ids("missed"),
                 lastRatedId = json.nullableLong("lastId"),
+                fromCoach = json.optBoolean("fromCoach"),
             )
             val lastRating = json.optJSONObject("receipt")?.let {
                 ReviewReceipt(

@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
@@ -42,6 +43,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 data class ReviewRun(
@@ -51,6 +53,7 @@ data class ReviewRun(
     val ended: Boolean = false,
     val missed: List<Long> = emptyList(),
     val lastRatedId: Long? = null,
+    val fromCoach: Boolean = false,
 ) : java.io.Serializable {
     fun advance(id: Long, result: ReviewResult) = copy(
         remaining = remaining - id,
@@ -69,13 +72,13 @@ data class ReviewRun(
 }
 
 @Composable
-fun ReviewChoices(dueCount: Int, onStart: (Int) -> Unit) {
+fun ReviewChoices(dueCount: Int, unitLabel: String = "kart", onStart: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(3, 5, 10).map { minOf(it, dueCount) }.distinct().forEach { count ->
             OutlinedButton(
                 onClick = { onStart(count) },
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("$count kart") }
+            ) { Text("$count $unitLabel") }
         }
     }
 }
@@ -109,6 +112,7 @@ fun ReviewScreen(
     onEdit: (Long) -> Unit,
     cardDesign: Reward? = null,
     reviews: List<ReviewEvent> = emptyList(),
+    onOpenCoach: (() -> Unit)? = null,
 ) {
     if (entries == null) {
         LoadingPage()
@@ -162,7 +166,7 @@ fun ReviewScreen(
             } else {
                 ReviewQueue(
                     due, subject, { subject = it }, run, busy, error, canUndo,
-                    onStart, onUndo, onExit, onReset, onRetry, onAdd, entries,
+                    onStart, onUndo, onExit, onReset, onRetry, onAdd, entries, onOpenCoach,
                 )
             }
         }
@@ -185,6 +189,7 @@ private fun ReviewQueue(
     onRetry: (List<Question>) -> Unit,
     onAdd: () -> Unit,
     entries: List<Question>,
+    onOpenCoach: (() -> Unit)?,
 ) {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -194,7 +199,7 @@ private fun ReviewQueue(
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (run != null) {
             EmptyPanel(
-                title = "Oturum tamamlandı",
+                title = if (run.ended && run.remaining.isNotEmpty()) "Oturum sonlandırıldı" else "Oturum tamamlandı",
                 detail = if (run.reviewed == 0) {
                     "Bu oturumda kart değerlendirmedin."
                 } else {
@@ -205,10 +210,24 @@ private fun ReviewQueue(
             val answered = entries.filter(Question::hasAnswer).associateBy(Question::id)
             val retry = run.missed.mapNotNull(answered::get)
             if (retry.isNotEmpty()) {
-                Text("Bu tur normal tekrar tarihlerini değiştirmez.")
-                Button(onClick = { onRetry(retry) }, enabled = !busy) {
-                    Text("${retry.size} zor kartı yeniden çalış")
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Zor kartlar", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                        retry.take(3).forEach { card ->
+                            Text("${Subject.labelFor(card.subject)} · ${card.title}", maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (retry.size > 3) Text("+${retry.size - 3} kart")
+                        Text("Bu prova tekrar tarihlerini değiştirmez.")
+                        Button(
+                            onClick = { onRetry(retry) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        ) { Text("${retry.size} zor kartla prova yap") }
+                    }
                 }
+            }
+            if (run.fromCoach && onOpenCoach != null) {
+                OutlinedButton(onClick = onOpenCoach, enabled = !busy) { Text("Çalışma planına dön") }
             }
             OutlinedButton(onClick = onReset, enabled = !busy) { Text("Yeni oturum") }
             TextButton(onClick = onExit) { Text("Bugün’e dön") }
@@ -363,6 +382,10 @@ private fun Flashcard(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics { heading() },
                             )
+                            if (question.explanation.isNotBlank()) {
+                                Text("Çözüm notu", style = MaterialTheme.typography.titleSmall)
+                                Text(question.explanation, style = MaterialTheme.typography.bodyLarge)
+                            }
                         }
                         val heading = question.topic.ifBlank { question.prompt.ifBlank { question.title } }
                         Text(
@@ -375,22 +398,22 @@ private fun Flashcard(
                         if (question.topic.isNotBlank() && question.prompt.isNotBlank()) {
                             Text(question.prompt, style = MaterialTheme.typography.bodyLarge)
                         }
+                        if (!revealed && question.hint.isNotBlank()) {
+                            TextButton(
+                                onClick = { showHint = !showHint },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text(if (showHint) "İpucunu gizle" else "İpucu göster") }
+                            if (showHint) Text(question.hint, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        }
                         question.photoName?.let { QuestionPhoto(notebook.photos.saved(it)) }
                         if (revealed) {
                             if (question.originalAnswer.isNotBlank()) Text("Önceki cevabın: ${question.originalAnswer}")
                             MistakeType.labelFor(question.mistakeType)?.let { Text(it) }
                             if (question.reason.isNotBlank()) Text("Hata notu: ${question.reason}")
-                            if (question.explanation.isNotBlank()) Text("Çözüm: ${question.explanation}")
                             if (question.nextStep.isNotBlank()) Text("Bir dahaki sefere: ${question.nextStep}")
                         }
                     }
                 }
-            }
-            if (!revealed && question.hint.isNotBlank()) {
-                TextButton(onClick = { showHint = !showHint }) {
-                    Text(if (showHint) "İpucunu gizle" else "İpucu göster")
-                }
-                if (showHint) Text(question.hint, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
             if (revealed) TextButton(onClick = {
                 revealed = false
@@ -406,23 +429,40 @@ private fun Flashcard(
             verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (revealed) {
-                TextButton(onClick = { revealed = false }, enabled = !busy) { Text("Cevabı gizle") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    TextButton(
+                        onClick = { revealed = false },
+                        enabled = !busy,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("Cevabı gizle") }
+                    if (!practice) {
+                        TextButton(
+                            onClick = {
+                                mistake = MistakeType.entries.firstOrNull { it.name == question.mistakeType }
+                                nextStep = question.nextStep
+                                correctionOpen = true
+                            },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Notla tekrar planla") }
+                    }
+                }
                 Button(
                     onClick = { onReview(ReviewResult.SOLVED, null) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("Çözdüm") }
                 OutlinedButton(
-                    onClick = {
-                        if (!practice && (question.mistakeType.isBlank() || question.nextStep.isBlank())) correctionOpen = true
-                        else onReview(ReviewResult.AGAIN, null)
-                    },
+                    onClick = { onReview(ReviewResult.AGAIN, null) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("Tekrar gerekli") }
             } else {
                 Button(
-                    onClick = { revealed = true },
+                    onClick = {
+                        showHint = false
+                        revealed = true
+                    },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("Kartı çevir") }
@@ -431,7 +471,7 @@ private fun Flashcard(
     }
     if (correctionOpen) {
         AlertDialog(
-            onDismissRequest = { correctionOpen = false },
+            onDismissRequest = { if (!busy) correctionOpen = false },
             title = { Text("Bir dahaki sefere") },
             text = {
                 Column(
@@ -441,27 +481,22 @@ private fun Flashcard(
                     Text("İstersen bir hata nedeni seç ve sonraki deneme için not yaz.")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         MistakeType.entries.forEach { type ->
-                            FilterChip(selected = mistake == type, onClick = { mistake = type },
+                            FilterChip(selected = mistake == type, onClick = { mistake = type }, enabled = !busy,
                                 label = { Text(type.label) }, modifier = Modifier.heightIn(min = 48.dp))
                         }
                     }
-                    OutlinedTextField(nextStep, { nextStep = it }, label = { Text("Bir dahaki sefere") })
+                    OutlinedTextField(nextStep, { nextStep = it }, label = { Text("Bir dahaki sefere") }, enabled = !busy)
+                    error?.let { Text(it, color = colors.error) }
                 }
             },
             confirmButton = {
                 TextButton(
-                    enabled = mistake != null || nextStep.isNotBlank(),
-                    onClick = {
-                        correctionOpen = false
-                        onReview(ReviewResult.AGAIN, ReviewCorrection(mistake, nextStep))
-                    },
-                ) { Text("Kaydet") }
+                    enabled = !busy && (mistake != null || nextStep.isNotBlank()),
+                    onClick = { onReview(ReviewResult.AGAIN, ReviewCorrection(mistake, nextStep)) },
+                ) { Text("Kaydet ve tekrara al") }
             },
             dismissButton = {
-                TextButton(onClick = {
-                    correctionOpen = false
-                    onReview(ReviewResult.AGAIN, null)
-                }) { Text("Atla ve kaydet") }
+                TextButton(onClick = { correctionOpen = false }, enabled = !busy) { Text("Vazgeç") }
             },
         )
     }

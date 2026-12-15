@@ -1,36 +1,61 @@
 package tr.yanlisdefterim
 
-internal data class DailyStudyBlock(
-    val topic: TopicProgress,
+internal enum class StudyBudget(val minutes: Int, val maxCards: Int) {
+    QUICK(5, 2),
+    STANDARD(10, 4),
+    EXTENDED(20, 8);
+
+    companion object {
+        fun fromMinutes(minutes: Int) = entries.firstOrNull { it.minutes == minutes } ?: STANDARD
+    }
+}
+
+internal data class DailyStudyPlan(
     val cards: List<Question>,
-    val recentMisses: Int,
-    val focus: MistakeType?,
+    val repeatedCards: Int = 0,
+    val practice: Boolean = false,
+    val unanswered: Question? = null,
+    val dueCount: Int = 0,
+    val nextDueDay: Long? = null,
 ) {
-    val minutes: Int get() = if (cards.isEmpty()) 4 else cards.size * 3 + 2
+    val minutes get() = if (cards.isEmpty()) 0 else 1 + 2 * cards.size
+    val remainingDue get() = (dueCount - cards.size).coerceAtLeast(0)
+
+    fun forBudget(budget: StudyBudget): DailyStudyPlan =
+        copy(cards = cards.take(budget.maxCards), repeatedCards = minOf(repeatedCards, budget.maxCards))
 }
 
 internal fun dailyStudyPlan(
     cards: List<Question>,
-    reviews: List<ReviewEvent>,
+    unresolvedMisses: Map<Long, Int>,
     today: Long,
-): List<DailyStudyBlock> {
-    val misses = recentMistakes(reviews, today)
-    return topicProgress(cards, misses, today)
-        .map { topic ->
-            val practice = topic.cards.asSequence().filter(Question::hasAnswer).sortedWith(
-                compareByDescending<Question> { misses.getOrDefault(it.id, 0) }
-                    .thenByDescending { it.dueDay?.let { day -> day <= today } == true }
-                    .thenByDescending(Question::id),
-            ).take(3).toList()
-            val mistakeCounts = topic.cards.asSequence().map(Question::mistakeType).groupingBy { it }.eachCount()
-            val focus = MistakeType.entries.maxByOrNull { mistakeCounts.getOrDefault(it.name, 0) }
-                ?.takeIf { it.name in mistakeCounts }
-            DailyStudyBlock(topic, practice, topic.cards.sumOf { misses.getOrDefault(it.id, 0) }, focus)
-        }
-        .sortedWith(
-            compareByDescending<DailyStudyBlock> { 2L * it.recentMisses + it.topic.cards.size }
-                .thenByDescending { it.topic.due }
-                .thenBy { it.topic.key },
+): DailyStudyPlan {
+    val candidates = cards.asSequence().filter(Question::hasAnswer)
+    val due = cards.filter { it.isDue(today) }
+    if (due.isNotEmpty()) {
+        val recommended = due.sortedWith(
+            compareByDescending<Question> { unresolvedMisses.getOrDefault(it.id, 0) >= 2 }
+                .thenBy(Question::dueDay).thenBy(Question::id),
+        ).take(StudyBudget.EXTENDED.maxCards)
+        return DailyStudyPlan(
+            recommended,
+            repeatedCards = recommended.count { unresolvedMisses.getOrDefault(it.id, 0) >= 2 },
+            dueCount = due.size,
         )
-        .take(3)
+    }
+
+    val missed = candidates.filter { it.id in unresolvedMisses }
+    val practiceOrder = compareByDescending<Question> { unresolvedMisses.getValue(it.id) }.thenBy(Question::id)
+    val focusTopic = missed.minWithOrNull(practiceOrder)?.topicKey()
+    if (focusTopic != null) {
+        val practice = missed.filter { it.topicKey() == focusTopic }.sortedWith(practiceOrder)
+            .take(StudyBudget.EXTENDED.maxCards).toList()
+        return DailyStudyPlan(practice, practice = true)
+    }
+
+    return DailyStudyPlan(
+        emptyList(),
+        unanswered = cards.asSequence().filterNot(Question::hasAnswer).maxByOrNull(Question::id),
+        nextDueDay = candidates.mapNotNull(Question::dueDay).minOrNull(),
+    )
 }

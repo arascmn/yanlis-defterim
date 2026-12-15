@@ -334,8 +334,10 @@ class ReviewRules(private val fixedClock: Clock? = null) {
     }
 }
 
+internal fun Question.isDue(today: Long): Boolean = hasAnswer && dueDay != null && dueDay <= today
+
 fun dueQuestions(questions: List<Question>, today: Long): List<Question> =
-    questions.filter { it.hasAnswer && it.dueDay != null && it.dueDay <= today }
+    questions.filter { it.isDue(today) }
         .sortedWith(compareBy(Question::dueDay, Question::id))
 
 private val turkish = Locale.forLanguageTag("tr-TR")
