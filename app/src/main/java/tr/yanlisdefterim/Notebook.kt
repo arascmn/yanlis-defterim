@@ -291,6 +291,9 @@ data class Draft(
     val mistakeType: String = "",
 ) {
     val validSubject get() = Subject.entries.any { it.name == subject }
+    internal val hasDraftContent get() = stagedPhoto != null || listOf(
+        subject, topic, prompt, correctAnswer, originalAnswer, source, reason, hint, explanation, nextStep, mistakeType,
+    ).any(String::isNotBlank)
 }
 
 enum class MistakeType(val label: String) {
@@ -425,7 +428,7 @@ class Notebook(
             throw error
         }
         change.previousPhoto?.let { photos.saved(it).delete() }
-        if (id == null && draft.stagedPhoto != null) photos.clearDraft()
+        if (id == null) photos.clearDraft()
         draft.stagedPhoto?.let(photos::discard)
         change.receipt
     }
@@ -509,20 +512,24 @@ class QuestionPhotos(context: Context) {
 
     fun recoverDraft(): Draft? = runCatching {
         val json = JSONObject(draftPreferences.getString("draft", null) ?: return null)
-        val name = json.getString("photo")
-        if (!name.matches(Regex("capture-[A-Za-z0-9-]+[.]jpg")) || !staged(name).isFile) return null
+        val name = json.optString("photo").takeIf {
+            it.matches(Regex("capture-[A-Za-z0-9-]+[.]jpg")) && staged(it).isFile
+        }
         Draft(
             json.optString("subject"), json.optString("topic"), json.optString("prompt"),
             json.optString("answer"), json.optString("original"), json.optString("source"),
             json.optString("reason"), false, name, json.optString("hint"), json.optString("explanation"),
             json.optString("nextStep"), json.optString("mistakeType"),
-        )
+        ).takeIf { it.hasDraftContent }
     }.getOrNull()
 
     fun rememberDraft(draft: Draft) {
-        val photo = draft.stagedPhoto ?: return
+        if (!draft.hasDraftContent) {
+            clearDraft()
+            return
+        }
         val value = JSONObject()
-            .put("photo", photo).put("subject", draft.subject).put("topic", draft.topic)
+            .put("photo", draft.stagedPhoto).put("subject", draft.subject).put("topic", draft.topic)
             .put("prompt", draft.prompt).put("answer", draft.correctAnswer).put("original", draft.originalAnswer)
             .put("source", draft.source).put("reason", draft.reason).put("hint", draft.hint)
             .put("explanation", draft.explanation).put("nextStep", draft.nextStep).put("mistakeType", draft.mistakeType)

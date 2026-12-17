@@ -348,7 +348,7 @@ private fun Question.toJson(reviews: List<ReviewEvent>) = JSONObject()
 
 private fun photoEntry(key: String) = "photos/$key"
 
-private fun InputStream.copyWithLimit(output: OutputStream, limit: Long, checkActive: () -> Unit = {}): Long {
+internal fun InputStream.copyWithLimit(output: OutputStream, limit: Long, checkActive: () -> Unit = {}): Long {
     val checksum = CRC32()
     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
     var bytes = 0L

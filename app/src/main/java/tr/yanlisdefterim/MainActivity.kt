@@ -1,10 +1,12 @@
 package tr.yanlisdefterim
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -34,15 +37,18 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,8 +75,11 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
+    private val sharedImage: SharedImageModel by viewModels()
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) receiveShare(intent)
         enableEdgeToEdge()
         setContent {
             val model: NotebookModel = viewModel()
@@ -83,9 +92,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
             NotebookTheme(theme = appearance.theme) {
-                NotebookApp(model.notebook, appearance, model.appearance)
+                NotebookApp(model.notebook, appearance, model.appearance, sharedImage)
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        receiveShare(intent)
+    }
+
+    private fun receiveShare(intent: Intent) {
+        if (intent.action != Intent.ACTION_SEND) return
+        // The incoming payload belongs to this delivery, not a restored editor.
+        setIntent(Intent(this, MainActivity::class.java))
+        sharedImage.receive(intent)
     }
 }
 
@@ -117,7 +139,12 @@ private fun NavController.openTab(tab: Tab) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: AppearanceSettings) {
+private fun NotebookApp(
+    notebook: Notebook,
+    appearance: Appearance,
+    settings: AppearanceSettings,
+    sharedImage: SharedImageModel,
+) {
     val currentDay by produceState(LocalDate.now()) {
         while (true) {
             value = LocalDate.now()
@@ -190,9 +217,56 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
     val current by navigator.currentBackStackEntryAsState()
     val route = current?.destination?.route ?: Tab.TODAY.route
     val activeTab = Tab.entries.firstOrNull { it.route == route }
+    var worksheetSelection by rememberSaveable { mutableStateOf<LongArray?>(null) }
     val openEditor = { navigator.navigate("editor/0") { launchSingleTop = true } }
     val openCamera = { navigator.navigate("editor/0?camera=true") { launchSingleTop = true } }
     val closeEditor = { navigator.popBackStack(); Unit }
+
+    val shareState by sharedImage.state.collectAsStateWithLifecycle()
+    val editorOpen = route.startsWith("editor/")
+    LaunchedEffect(shareState, current) {
+        if (current == null) return@LaunchedEffect
+        when (shareState) {
+            is SharedImageState.Incoming -> sharedImage.openIncoming(editorOpen)
+            SharedImageState.DraftReady -> {
+                openEditor()
+                sharedImage.dismiss()
+            }
+            else -> Unit
+        }
+    }
+    when (shareState) {
+        SharedImageState.DraftConflict -> AlertDialog(
+            onDismissRequest = sharedImage::dismiss,
+            title = { Text("Açık bir taslağın var") },
+            text = { Text("Mevcut taslağın korunacak. Paylaşılan görsel eklenmedi.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (!editorOpen && notebook.photos.recoverDraft() != null) openEditor()
+                    sharedImage.dismiss()
+                }) { Text("Taslağa dön") }
+            },
+            dismissButton = {
+                TextButton(onClick = sharedImage::dismiss) { Text("İptal") }
+            },
+        )
+        SharedImageState.Importing -> AlertDialog(
+            onDismissRequest = sharedImage::cancelImport,
+            title = { Text("Görsel hazırlanıyor…") },
+            confirmButton = {
+                TextButton(onClick = sharedImage::cancelImport) { Text("İptal") }
+            },
+        )
+        SharedImageState.Failed -> AlertDialog(
+            onDismissRequest = sharedImage::dismiss,
+            title = { Text("Paylaşılan görsel açılamadı.") },
+            text = { Text("Paylaş menüsünden tek bir görsel seçip yeniden dene.") },
+            confirmButton = {
+                TextButton(onClick = sharedImage::dismiss) { Text("Tamam") }
+            },
+        )
+        else -> Unit
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -216,8 +290,9 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                             "pending" -> "Cevap bekleyenler"
                             "appearance" -> "Görünümler"
                             "study" -> "Genel Bakış"
-                            "self-test" -> "Kendini Sına"
+                            "self-test?ids={ids}" -> "Kendini Sına"
                             "backup" -> "Yedekleme"
+                            "worksheet/{ids}" -> "Çalışma kâğıdı"
                             else -> if (current?.arguments?.getLong("id") == 0L) "Soru ekle" else "Soruyu düzenle"
                         })
                     }
@@ -256,7 +331,7 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
             }
         },
         floatingActionButton = {
-            if (activeTab == Tab.NOTEBOOK) {
+            if (activeTab == Tab.NOTEBOOK && worksheetSelection == null) {
                 ExtendedFloatingActionButton(
                     text = { Text("Soru ekle", Modifier.clearAndSetSemantics { }) },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
@@ -291,8 +366,33 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                     )
                 }
                 composable(Tab.NOTEBOOK.route) {
-                    NotebookScreen(entries, notebook.photos, currentDay.toEpochDay()) { id ->
+                    NotebookScreen(
+                        entries, notebook.photos, currentDay.toEpochDay(),
+                        pdfSelection = worksheetSelection,
+                        onPdfSelection = { worksheetSelection = it },
+                        onPdfPreview = { ids ->
+                            navigator.navigate("worksheet/${ids.joinToString(",")}") { launchSingleTop = true }
+                        },
+                        onSolveSelection = { ids ->
+                            navigator.navigate("self-test?ids=${ids.joinToString(",")}") { launchSingleTop = true }
+                        },
+                    ) { id ->
                         navigator.navigate("editor/$id") { launchSingleTop = true }
+                    }
+                }
+                composable("worksheet/{ids}", arguments = listOf(navArgument("ids") { type = NavType.StringType })) { entry ->
+                    val ids = remember(entry) {
+                        entry.arguments?.getString("ids").orEmpty().split(",").mapNotNull(String::toLongOrNull)
+                    }
+                    val questions = remember(ids, entries) {
+                        entries?.associateBy(Question::id)?.let { byId -> ids.mapNotNull(byId::get) }
+                    }
+                    when {
+                        questions == null -> LoadingPage()
+                        questions.size != ids.size || questions.isEmpty() -> Box(Modifier.padding(20.dp)) {
+                            EmptyPanel("Çalışma kâğıdı açılamadı", "Seçilen sorulardan biri artık defterde yok.")
+                        }
+                        else -> WorksheetScreen(questions, notebook.photos)
                     }
                 }
                 composable(Tab.REVIEW.route) {
@@ -377,8 +477,21 @@ private fun NotebookApp(notebook: Notebook, appearance: Appearance, settings: Ap
                         reviewError = reviewError,
                     )
                 }
-                composable("self-test") {
-                    SelfTestScreen(entries, notebook.photos, onAdd = openEditor)
+                composable(
+                    "self-test?ids={ids}",
+                    arguments = listOf(navArgument("ids") {
+                        type = NavType.StringType
+                        defaultValue = ""
+                    }),
+                ) { entry ->
+                    val selectedIds = remember(entry) {
+                        entry.arguments?.getString("ids")?.takeIf(String::isNotBlank)
+                            ?.split(",")?.mapNotNull(String::toLongOrNull)
+                    }
+                    SelfTestScreen(
+                        entries, notebook.photos, onAdd = openEditor,
+                        selectedIds = selectedIds, onBackToSelection = { navigator.popBackStack() },
+                    )
                 }
                 composable("pending") {
                     NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->

@@ -138,9 +138,6 @@ private fun QuestionEditor(
         subject, topic, prompt, correctAnswer, originalAnswer, source, reason, keepPhoto, stagedPhoto,
         hint = hint, explanation = explanation, nextStep = nextStep, mistakeType = mistakeType,
     )
-    LaunchedEffect(draft) {
-        if (existing == null && draft.stagedPhoto != null) notebook.photos.rememberDraft(draft)
-    }
     val needsPrompt = prompt.isBlank() && photo?.isFile != true
     val finishingAnswer = existing?.hasAnswer == false
     val dirty = subject != startingSubject || topic != existing?.topic.orEmpty() ||
@@ -149,6 +146,12 @@ private fun QuestionEditor(
         reason != existing?.reason.orEmpty() || keepPhoto != (existing?.photoName != null) ||
         stagedPhoto != null || hint != existing?.hint.orEmpty() || explanation != existing?.explanation.orEmpty() ||
         nextStep != existing?.nextStep.orEmpty() || mistakeType != existing?.mistakeType.orEmpty()
+    LaunchedEffect(draft) {
+        if (existing == null && !busy) {
+            if (dirty || recovered != null) notebook.photos.rememberDraft(draft)
+            else notebook.photos.clearDraft()
+        }
+    }
 
     fun discardAndClose() {
         if (existing == null) notebook.photos.clearDraft()
@@ -242,7 +245,7 @@ private fun QuestionEditor(
                 }
             }
             if (attempted && !draft.validSubject) FormError("Bir ders seç.")
-            if (recovered != null) Text("Fotoğraf taslağın geri getirildi.")
+            if (recovered != null) Text("Taslağın geri getirildi.")
             Surface(
                 shape = MaterialTheme.shapes.extraLarge,
                 color = MaterialTheme.colorScheme.surfaceContainer,
@@ -273,7 +276,6 @@ private fun QuestionEditor(
                                 onClick = {
                                     stagedPhoto?.let(notebook.photos::discard)
                                     stagedPhoto = null
-                                    if (existing == null) notebook.photos.clearDraft()
                                     keepPhoto = false
                                 },
                                 enabled = !busy,
@@ -457,12 +459,30 @@ private fun QuestionEditor(
         }
     }
     if (confirmDiscard) {
+        val canKeep = existing == null && draft.hasDraftContent
         AlertDialog(
             onDismissRequest = { confirmDiscard = false },
-            title = { Text("Taslak silinsin mi?") },
-            text = { Text("Kaydedilmemiş değişiklikler silinecek.") },
-            confirmButton = { TextButton(onClick = ::discardAndClose) { Text("Taslağı sil") } },
-            dismissButton = { TextButton(onClick = { confirmDiscard = false }) { Text("Devam et") } },
+            title = { Text(if (canKeep) "Taslağı saklamak ister misin?" else "Taslak silinsin mi?") },
+            text = {
+                Text(if (canKeep) "Hazır olduğunda taslağına dönüp devam edebilirsin."
+                else "Kaydedilmemiş değişiklikler silinecek.")
+            },
+            confirmButton = {
+                if (canKeep) {
+                    TextButton(onClick = {
+                        notebook.photos.rememberDraft(draft)
+                        onClose()
+                    }) { Text("Taslağı sakla") }
+                } else {
+                    TextButton(onClick = ::discardAndClose) { Text("Taslağı sil") }
+                }
+            },
+            dismissButton = {
+                FlowRow {
+                    TextButton(onClick = { confirmDiscard = false }) { Text("Devam et") }
+                    if (canKeep) TextButton(onClick = ::discardAndClose) { Text("Taslağı sil") }
+                }
+            },
         )
     }
     if (confirmDelete && existing != null) {

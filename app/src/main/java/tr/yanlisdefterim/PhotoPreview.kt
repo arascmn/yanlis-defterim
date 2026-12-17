@@ -53,7 +53,12 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 
-internal fun decodePhoto(file: File, maxEdge: Int, software: Boolean = false): Bitmap? {
+internal fun decodePhoto(
+    file: File,
+    maxEdge: Int,
+    software: Boolean = false,
+    maxSourcePixels: Long = Long.MAX_VALUE,
+): Bitmap? {
     if (!file.isFile) return null
     return try {
         if (Build.VERSION.SDK_INT >= 28) {
@@ -61,6 +66,7 @@ internal fun decodePhoto(file: File, maxEdge: Int, software: Boolean = false): B
                 if (software) decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                 val width = info.size.width
                 val height = info.size.height
+                if (width.toLong() * height > maxSourcePixels) throw IOException("Image pixel limit exceeded")
                 val scale = minOf(1.0, maxEdge.toDouble() / maxOf(width, height))
                 decoder.setTargetSize(
                     (width * scale).toInt().coerceAtLeast(1),
@@ -68,7 +74,7 @@ internal fun decodePhoto(file: File, maxEdge: Int, software: Boolean = false): B
                 )
             }
         } else {
-            decodeLegacyPhoto(file, maxEdge)
+            decodeLegacyPhoto(file, maxEdge, maxSourcePixels)
         }
     } catch (_: IOException) {
         null
@@ -77,10 +83,11 @@ internal fun decodePhoto(file: File, maxEdge: Int, software: Boolean = false): B
     }
 }
 
-private fun decodeLegacyPhoto(file: File, maxEdge: Int): Bitmap? {
+private fun decodeLegacyPhoto(file: File, maxEdge: Int, maxSourcePixels: Long): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    if (bounds.outWidth.toLong() * bounds.outHeight > maxSourcePixels) return null
 
     var sample = 1
     while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxEdge * 2) sample *= 2
