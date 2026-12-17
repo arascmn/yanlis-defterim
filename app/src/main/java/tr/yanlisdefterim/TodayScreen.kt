@@ -169,9 +169,9 @@ fun TodayScreen(
 @Composable
 private fun QuickAddActions(onCamera: () -> Unit, onWrite: () -> Unit, hasPhotoDraft: Boolean) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = onCamera, modifier = Modifier.heightIn(min = 48.dp)) {
+        OutlinedButton(onClick = if (hasPhotoDraft) onWrite else onCamera, modifier = Modifier.heightIn(min = 48.dp)) {
             Icon(Icons.Default.Add, contentDescription = null, Modifier.padding(end = 6.dp))
-            Text(if (hasPhotoDraft) "Fotoğraf taslağına dön" else "Fotoğrafla ekle")
+            Text(if (hasPhotoDraft) "Taslağa dön" else "Fotoğrafla ekle")
         }
         if (!hasPhotoDraft) TextButton(onClick = onWrite, modifier = Modifier.heightIn(min = 48.dp)) {
             Text("Soru yaz")

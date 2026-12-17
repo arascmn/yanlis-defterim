@@ -12,13 +12,17 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -26,6 +30,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -36,12 +41,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
 
-private data class TestItem(val id: Long, val answer: String = "", val correct: Boolean? = null)
+private data class TestItem(
+    val id: Long,
+    val answer: String = "",
+    val correct: Boolean? = null,
+    val marked: Boolean = false,
+)
+
+private enum class TestDialog { Questions, Compare, Discard }
 
 private data class TestRun(val items: List<TestItem>, val position: Int = 0) {
     fun update(item: TestItem) = copy(items = items.map { if (it.id == item.id) item else it })
@@ -49,7 +62,13 @@ private data class TestRun(val items: List<TestItem>, val position: Int = 0) {
     fun encode(): String {
         val data = JSONArray()
         for (item in items) {
-            data.put(JSONObject().put("id", item.id).put("answer", item.answer).put("correct", item.correct ?: JSONObject.NULL))
+            data.put(
+                JSONObject()
+                    .put("id", item.id)
+                    .put("answer", item.answer)
+                    .put("correct", item.correct ?: JSONObject.NULL)
+                    .put("marked", item.marked),
+            )
         }
         return JSONObject().put("items", data).put("position", position).toString()
     }
@@ -68,6 +87,7 @@ private data class TestRun(val items: List<TestItem>, val position: Int = 0) {
                         item.getLong("id"),
                         item.getString("answer"),
                         if (item.isNull("correct")) null else item.getBoolean("correct"),
+                        marked = item.optBoolean("marked", false),
                     )
                 }, position)
             }.getOrNull()
@@ -76,7 +96,13 @@ private data class TestRun(val items: List<TestItem>, val position: Int = 0) {
 }
 
 @Composable
-internal fun SelfTestScreen(entries: List<Question>?, photos: QuestionPhotos, onAdd: () -> Unit) {
+internal fun SelfTestScreen(
+    entries: List<Question>?,
+    photos: QuestionPhotos,
+    onAdd: () -> Unit,
+    selectedIds: List<Long>? = null,
+    onBackToSelection: () -> Unit = {},
+) {
     if (entries == null) {
         LoadingPage()
         return
@@ -85,15 +111,55 @@ internal fun SelfTestScreen(entries: List<Question>?, photos: QuestionPhotos, on
     val settings = remember(context) { context.getSharedPreferences("self-test", Context.MODE_PRIVATE) }
     var run by remember(settings) { mutableStateOf(TestRun.decode(settings.getString("run", null))) }
     var subject by rememberSaveable { mutableStateOf("") }
-    var discardOpen by rememberSaveable { mutableStateOf(false) }
+    var dialog by rememberSaveable { mutableStateOf<TestDialog?>(null) }
+    var selectionHandled by rememberSaveable(selectedIds) { mutableStateOf(false) }
     val answered = remember(entries) { entries.filter(Question::hasAnswer) }
     val byId = remember(answered) { answered.associateBy(Question::id) }
     fun save(next: TestRun?) {
+        if (next == null) dialog = null
         run = next
         settings.edit { putString("run", next?.encode()) }
     }
 
     val active = run
+    if (selectedIds != null && !selectionHandled) {
+        val valid = selectedIds.size in 1..MAX_WORKSHEET_QUESTIONS &&
+            selectedIds.distinct().size == selectedIds.size && selectedIds.all { it in byId }
+        when {
+            !valid -> Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Seçilen sorulardan biri değişti. Soruları yeniden seç.")
+                Button(onClick = onBackToSelection, modifier = Modifier.heightIn(min = 48.dp)) {
+                    Text("Seçime dön")
+                }
+            }
+            active != null && active.position < active.items.size &&
+                active.items.all { it.id in byId } -> {
+                AlertDialog(
+                    onDismissRequest = onBackToSelection,
+                    title = { Text("Yarım turun var") },
+                    text = { Text("Yeni tur başlatırsan yarım turdaki cevapların silinir.") },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            save(TestRun(selectedIds.map { TestItem(it) }))
+                            selectionHandled = true
+                        }) { Text("Yeni tur başlat") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { selectionHandled = true }) { Text("Oturuma devam et") }
+                    },
+                )
+            }
+            else -> {
+                LaunchedEffect(selectedIds) {
+                    save(TestRun(selectedIds.map { TestItem(it) }))
+                    selectionHandled = true
+                }
+                LoadingPage()
+            }
+        }
+        return
+    }
+
     if (active == null) {
         val pool = remember(answered, subject) { answered.filter { subject.isEmpty() || it.subject == subject } }
         Column(
@@ -141,6 +207,13 @@ internal fun SelfTestScreen(entries: List<Question>?, photos: QuestionPhotos, on
 
     val current = active.items[active.position]
     val question = byId.getValue(current.id)
+    val lastQuestion = active.position == active.items.lastIndex
+    fun updateCurrent(transform: (TestItem) -> TestItem) {
+        run?.takeIf { it.position == active.position }?.let { latest ->
+            val item = latest.items[latest.position]
+            save(latest.update(transform(item)))
+        }
+    }
     key(question.id) {
         Column(
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
@@ -151,6 +224,23 @@ internal fun SelfTestScreen(entries: List<Question>?, photos: QuestionPhotos, on
                 progress = { (active.position + 1).toFloat() / active.items.size },
                 modifier = Modifier.fillMaxWidth(),
             )
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { dialog = TestDialog.Questions },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("Sorular") }
+                FilterChip(
+                    selected = current.marked,
+                    onClick = { updateCurrent { it.copy(marked = !it.marked) } },
+                    label = { Text("Sonra dön") },
+                    leadingIcon = if (current.marked) {
+                        { Icon(Icons.Default.Check, contentDescription = null) }
+                    } else {
+                        null
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                )
+            }
             Card(
                 Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
@@ -166,11 +256,7 @@ internal fun SelfTestScreen(entries: List<Question>?, photos: QuestionPhotos, on
             }
             OutlinedTextField(
                 value = current.answer,
-                onValueChange = { answer ->
-                    run?.takeIf { it.position == active.position }?.let {
-                        save(it.update(current.copy(answer = answer.take(1000))))
-                    }
-                },
+                onValueChange = { answer -> updateCurrent { it.copy(answer = answer.take(1000)) } },
                 label = { Text("Cevabın") },
                 supportingText = { Text("İstersen boş bırakabilirsin.") },
                 modifier = Modifier.fillMaxWidth(),
@@ -187,27 +273,85 @@ internal fun SelfTestScreen(entries: List<Question>?, photos: QuestionPhotos, on
                 }
                 Button(
                     onClick = {
-                        run?.takeIf { it.position == active.position }?.let { save(it.copy(position = it.position + 1)) }
+                        run?.takeIf { it.position == active.position }?.let { latest ->
+                            if (lastQuestion && latest.items.any { it.marked || it.answer.isBlank() }) {
+                                dialog = TestDialog.Compare
+                            } else {
+                                save(latest.copy(position = latest.position + 1))
+                            }
+                        }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(if (active.position == active.items.lastIndex) "Cevapları karşılaştır" else "Sonraki soru") }
+                ) { Text(if (lastQuestion) "Cevapları karşılaştır" else "Sonraki soru") }
             }
-            TextButton(onClick = { discardOpen = true }, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = { dialog = TestDialog.Discard }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("Turu bırak")
             }
         }
     }
-    if (discardOpen) {
-        AlertDialog(
-            onDismissRequest = { discardOpen = false },
+    when (dialog) {
+        TestDialog.Questions -> TestQuestionMenu(active, onClose = { dialog = null }) { position ->
+            dialog = null
+            run?.let { if (it.position != position) save(it.copy(position = position)) }
+        }
+        TestDialog.Compare -> {
+            val blank = active.items.count { it.answer.isBlank() }
+            val marked = active.items.count(TestItem::marked)
+            val summary = listOfNotNull(
+                "$blank boş soru".takeIf { blank > 0 },
+                "$marked işaretli soru".takeIf { marked > 0 },
+            ).joinToString(" · ")
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                title = { Text("Sonuçlar açılsın mı?") },
+                text = { Text(summary) },
+                confirmButton = {
+                    TextButton(onClick = {
+                        dialog = null
+                        run?.let { save(it.copy(position = it.items.size)) }
+                    }) { Text("Sonuçları aç") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { dialog = TestDialog.Questions }) { Text("Sorulara dön") }
+                },
+            )
+        }
+        TestDialog.Discard -> AlertDialog(
+            onDismissRequest = { dialog = null },
             title = { Text("Tur bırakılsın mı?") },
             text = { Text("Bu turda yazdığın cevaplar silinecek.") },
             confirmButton = {
-                TextButton(onClick = { discardOpen = false; save(null) }) { Text("Turu bırak") }
+                TextButton(onClick = { save(null) }) { Text("Turu bırak") }
             },
-            dismissButton = { TextButton(onClick = { discardOpen = false }) { Text("Devam et") } },
+            dismissButton = { TextButton(onClick = { dialog = null }) { Text("Devam et") } },
         )
+        null -> Unit
     }
+}
+
+@Composable
+private fun TestQuestionMenu(run: TestRun, onClose: () -> Unit, onSelect: (Int) -> Unit) {
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Sorular") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 400.dp)) {
+                itemsIndexed(run.items, key = { _, item -> item.id }) { index, item ->
+                    val answerStatus = if (item.answer.isBlank()) "Boş" else "Cevaplı"
+                    val markStatus = if (item.marked) " · İşaretli" else ""
+                    TextButton(
+                        onClick = { onSelect(index) },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics {
+                            if (index == run.position) stateDescription = "Açık soru"
+                        },
+                    ) {
+                        Text("${index + 1}. soru · $answerStatus$markStatus", Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Kapat") } },
+    )
 }
 
 @Composable

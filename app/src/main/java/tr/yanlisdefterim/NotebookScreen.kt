@@ -1,5 +1,6 @@
 package tr.yanlisdefterim
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -29,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +42,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -50,11 +58,15 @@ private enum class Status(val label: String) {
 }
 
 @Composable
-fun NotebookScreen(
+internal fun NotebookScreen(
     entries: List<Question>?,
     photos: QuestionPhotos,
     today: Long,
     pendingOnly: Boolean = false,
+    pdfSelection: LongArray? = null,
+    onPdfSelection: ((LongArray?) -> Unit)? = null,
+    onPdfPreview: (List<Long>) -> Unit = {},
+    onSolveSelection: ((List<Long>) -> Unit)? = null,
     onOpen: (Long) -> Unit,
 ) {
     if (entries == null) {
@@ -64,6 +76,16 @@ fun NotebookScreen(
     var query by rememberSaveable { mutableStateOf("") }
     var subject by rememberSaveable { mutableStateOf("") }
     var status by rememberSaveable { mutableStateOf(Status.ALL) }
+    val selected = remember(pdfSelection, entries) {
+        pdfSelection?.filter { id -> entries.any { it.id == id } }
+    }
+    val selectedAnswered = remember(selected, entries) {
+        if (selected.isNullOrEmpty()) emptyList() else {
+            val answeredIds = entries.filter(Question::hasAnswer).mapTo(mutableSetOf(), Question::id)
+            selected.filter { it in answeredIds }
+        }
+    }
+    BackHandler(enabled = selected != null && onPdfSelection != null) { onPdfSelection?.invoke(null) }
     val filtered = remember(entries, query, subject, status, pendingOnly) {
         entries.filter { question ->
             (subject.isEmpty() || question.subject == subject) &&
@@ -78,9 +100,39 @@ fun NotebookScreen(
 
     LazyColumn(
         Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = 100.dp),
+        contentPadding = PaddingValues(start = 20.dp, top = 8.dp, end = 20.dp, bottom = if (selected == null) 100.dp else 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        if (selected != null) {
+            stickyHeader(key = "worksheet-selection") {
+                Surface(color = MaterialTheme.colorScheme.background) {
+                    Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                        Text("${selected.size} / $MAX_WORKSHEET_QUESTIONS soru seçildi")
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (onSolveSelection != null) {
+                                Button(
+                                    onClick = { onSolveSelection(selectedAnswered) },
+                                    enabled = selectedAnswered.isNotEmpty(),
+                                    modifier = Modifier.heightIn(min = 48.dp),
+                                ) { Text("Seçtiklerini çöz") }
+                            }
+                            Button(
+                                onClick = { onPdfPreview(selected) },
+                                enabled = selected.isNotEmpty(),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("PDF önizle") }
+                            TextButton(
+                                onClick = { onPdfSelection?.invoke(null) },
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Seçimi iptal et") }
+                        }
+                        if (onSolveSelection != null && selected.size > selectedAnswered.size) {
+                            Text("Kendini Sına için ${selectedAnswered.size} cevaplı soru hazır.", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
         item {
             OutlinedTextField(
                 value = query,
@@ -108,6 +160,14 @@ fun NotebookScreen(
                         modifier = Modifier.heightIn(min = 48.dp),
                     )
                 }
+            }
+        }
+        if (selected == null && onPdfSelection != null && entries.isNotEmpty()) {
+            item(key = "worksheet-entry") {
+                TextButton(
+                    onClick = { onPdfSelection(longArrayOf()) },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text(if (onSolveSelection == null) "PDF için seç" else "Soru seç") }
             }
         }
         if (filtered.isEmpty()) {
@@ -147,7 +207,23 @@ fun NotebookScreen(
                     }
                 }
                 items(questions, key = Question::id) { question ->
-                    QuestionRow(question, photos, today, onOpen)
+                    val checked = selected?.let { question.id in it }
+                    QuestionRow(
+                        question, photos, today,
+                        checked = checked,
+                        enabled = selected == null || checked == true || selected.size < MAX_WORKSHEET_QUESTIONS,
+                    ) {
+                        if (selected == null) {
+                            onOpen(question.id)
+                        } else {
+                            val next = when {
+                                checked == true -> selected - question.id
+                                selected.size < MAX_WORKSHEET_QUESTIONS -> selected + question.id
+                                else -> selected
+                            }
+                            onPdfSelection?.invoke(next.toLongArray())
+                        }
+                    }
                 }
             }
         }
@@ -180,9 +256,21 @@ fun SubjectFilter(subject: String, onSubject: (String) -> Unit) {
 }
 
 @Composable
-private fun QuestionRow(question: Question, photos: QuestionPhotos, today: Long, onOpen: (Long) -> Unit) {
+private fun QuestionRow(
+    question: Question,
+    photos: QuestionPhotos,
+    today: Long,
+    checked: Boolean?,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
     Surface(
-        onClick = { onOpen(question.id) },
+        onClick = onClick,
+        enabled = enabled,
+        modifier = if (checked == null) Modifier else Modifier.semantics {
+            role = Role.Checkbox
+            toggleableState = ToggleableState(checked)
+        },
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
@@ -200,11 +288,15 @@ private fun QuestionRow(question: Question, photos: QuestionPhotos, today: Long,
                 { QuestionPhoto(photos.saved(name), thumbnail = true, modifier = Modifier.size(56.dp)) }
             },
             trailingContent = {
-                Icon(
-                    if (question.hasAnswer && question.dueDay == null) Icons.Default.Check else Icons.Default.Refresh,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
+                if (checked != null) {
+                    Checkbox(checked = checked, onCheckedChange = null, enabled = enabled)
+                } else {
+                    Icon(
+                        if (question.hasAnswer && question.dueDay == null) Icons.Default.Check else Icons.Default.Refresh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
             },
             colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
         )
