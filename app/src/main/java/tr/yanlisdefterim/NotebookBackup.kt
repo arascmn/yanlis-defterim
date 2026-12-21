@@ -22,7 +22,6 @@ private const val BACKUP_VERSION = 4
 private const val MANIFEST = "notebook.json"
 private const val MANIFEST_LIMIT = 8L * 1024 * 1024
 private const val PHOTO_LIMIT = 32L * 1024 * 1024
-private val questionKey = Regex("[0-9a-f]{32}")
 
 class BackupException(val reason: Reason) : IOException(reason.name) {
     enum class Reason { INVALID_ARCHIVE, NEWER_FORMAT, MISSING_PHOTO, FILE_TOO_LARGE }
@@ -34,6 +33,7 @@ data class ImportResult(
     val photosRecovered: Int,
     val examResultsAdded: Int = 0,
     val examTemplatesAdded: Int = 0,
+    val studySetsAdded: Int = 0,
 )
 
 class PreparedImport internal constructor(internal val file: File, val preview: ImportResult) {
@@ -47,6 +47,7 @@ class NotebookBackup(
 ) {
     private val dao = database.questions()
     private val exams = ExamStore(database)
+    private val studySets = StudySetStore(database)
 
     suspend fun exportTo(openDestination: () -> OutputStream): Int = withContext(Dispatchers.IO) {
         val job = coroutineContext
@@ -56,6 +57,11 @@ class NotebookBackup(
                 val questions = dao.allForBackup()
                 val reviews = dao.reviewsForBackup().groupBy(ReviewEvent::questionId)
                 val examNotebook = exams.snapshot()
+                val availableKeys = questions.mapTo(mutableSetOf(), Question::backupKey)
+                // Export in insertion order so a restore keeps the newest list first.
+                val savedSets = studySets.snapshot().asReversed().map { set ->
+                    set.copy(questionKeys = set.questionKeys.filter(availableKeys::contains))
+                }
                 val hasExams = examNotebook.templates.isNotEmpty() || examNotebook.results.isNotEmpty()
                 val version = when {
                     examNotebook.results.any { it.score != null } -> BACKUP_VERSION
@@ -69,6 +75,7 @@ class NotebookBackup(
                     .put("reviewCredits", dao.reviewCredits())
                     .put("questions", JSONArray(questions.map { it.toJson(reviews[it.id].orEmpty()) }))
                     .apply { if (hasExams) put("examNotebook", examNotebook.toJson()) }
+                    .apply { if (savedSets.isNotEmpty()) put("studySets", JSONArray(savedSets.map(StudySet::toJson))) }
                     .toString().toByteArray(Charsets.UTF_8)
                 if (manifest.size > MANIFEST_LIMIT) throw BackupException(BackupException.Reason.FILE_TOO_LARGE)
                 ZipOutputStream(temporary.outputStream().buffered()).use { zip ->
@@ -134,6 +141,7 @@ class NotebookBackup(
                     archive.questions.size - kept, kept, repaired,
                     mergedExams.results.size - currentExams.results.size,
                     mergedExams.templates.size - currentExams.templates.size,
+                    countNewStudySets(archive.studySets),
                 )
             }
             PreparedImport(temporary, preview)
@@ -177,7 +185,15 @@ class NotebookBackup(
                 check(names.toSet() == expected + MANIFEST)
                 check(expected.all { name -> zip.getEntry(name).size in 1..PHOTO_LIMIT })
                 val examNotebook = if (version >= 3) json.getJSONObject("examNotebook").toExamNotebook() else ExamNotebook()
-                return Archive(file, questions, saves, credits, examNotebook)
+                val sets = if (json.has("studySets")) {
+                    val rows = json.getJSONArray("studySets")
+                    List(rows.length()) { rows.getJSONObject(it).toStudySet() }.also { parsed ->
+                        val available = questions.mapTo(mutableSetOf()) { it.question.backupKey }
+                        check(parsed.distinctBy(StudySet::key).size == parsed.size)
+                        check(parsed.all { it.questionKeys.all(available::contains) })
+                    }
+                } else emptyList()
+                return Archive(file, questions, saves, credits, examNotebook, sets)
             }
         } catch (error: BackupException) {
             throw error
@@ -217,10 +233,13 @@ class NotebookBackup(
                 val currentExams = exams.snapshot()
                 val mergedExams = currentExams.merge(archive.examNotebook)
                 exams.import(archive.examNotebook)
+                val addedSets = countNewStudySets(archive.studySets)
+                studySets.import(archive.studySets)
                 ImportResult(
                     added, kept, repaired,
                     mergedExams.results.size - currentExams.results.size,
                     mergedExams.templates.size - currentExams.templates.size,
+                    addedSets,
                 )
             }
         } catch (error: Exception) {
@@ -229,6 +248,12 @@ class NotebookBackup(
         } finally {
             runCatching { zip.close() }
         }
+    }
+
+    private suspend fun countNewStudySets(incoming: List<StudySet>): Int {
+        if (incoming.isEmpty()) return 0
+        val keys = studySets.snapshot().mapTo(mutableSetOf(), StudySet::key)
+        return incoming.count { it.key !in keys }
     }
 
     private fun shouldRestorePhoto(record: QuestionFromArchive, existing: Question): Boolean {
@@ -266,6 +291,7 @@ private data class Archive(
     val saves: Long,
     val credits: Long,
     val examNotebook: ExamNotebook,
+    val studySets: List<StudySet>,
 )
 
 private data class QuestionFromArchive(
@@ -282,7 +308,7 @@ private data class QuestionFromArchive(
             val photo = json.get("photo") as Boolean
             val day = if (json.isNull("dueDay")) null else json.exactLong("dueDay").also(LocalDate::ofEpochDay)
             val streak = json.exactLong("streak")
-            check(key.matches(questionKey) && Subject.entries.any { it.name == subject })
+            check(key.matches(notebookKeyPattern) && Subject.entries.any { it.name == subject })
             check(photo || prompt.isNotBlank())
             check(streak in 0L..3L)
             check(if (answer.isBlank()) day == null && streak == 0L else (day == null) == (streak == 3L))
@@ -311,7 +337,7 @@ private data class QuestionFromArchive(
                         val eventKey = event.getString("key")
                         val eventDay = event.exactLong("day").also(LocalDate::ofEpochDay)
                         val result = event.getString("result")
-                        check(eventKey.matches(questionKey) && ReviewResult.entries.any { it.name == result })
+                        check(eventKey.matches(notebookKeyPattern) && ReviewResult.entries.any { it.name == result })
                         ReviewEvent(eventKey, 0, eventDay, result)
                     }
                 },

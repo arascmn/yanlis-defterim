@@ -94,6 +94,7 @@ class BackupModel(application: Application) : AndroidViewModel(application) {
             if (result.photosRecovered > 0) append(" ${result.photosRecovered} fotoğraf geri getirildi.")
             if (result.examResultsAdded > 0) append(" ${result.examResultsAdded} deneme eklendi.")
             if (result.examTemplatesAdded > 0) append(" ${result.examTemplatesAdded} şablon eklendi.")
+            if (result.studySetsAdded > 0) append(" ${result.studySetsAdded} çalışma listesi eklendi.")
         }
     }
 
@@ -141,6 +142,7 @@ fun BackupScreen(model: BackupModel) {
                     append("${preview.added} yeni soru · ${preview.kept} kayıt korunacak · ${preview.photosRecovered} fotoğraf onarılacak")
                     if (preview.examResultsAdded > 0) append("\n${preview.examResultsAdded} deneme eklenecek.")
                     if (preview.examTemplatesAdded > 0) append("\n${preview.examTemplatesAdded} şablon eklenecek.")
+                    if (preview.studySetsAdded > 0) append("\n${preview.studySetsAdded} çalışma listesi eklenecek.")
                 })
             },
             confirmButton = { TextButton(onClick = { model.confirmImport() }) { Text("İçe aktar") } },
@@ -153,7 +155,7 @@ fun BackupScreen(model: BackupModel) {
     ) {
         Text("Defter yedeği", style = MaterialTheme.typography.headlineSmall)
         Text(
-            "Güncellemeden önce sorularını, fotoğraflarını, denemelerini, tekrar ilerlemeni ve kazandığın ödülleri bir ZIP dosyasına kaydet.",
+            "Sorularını, fotoğraflarını, çalışma listelerini, denemelerini, tekrar ilerlemeni ve ödüllerini bir ZIP dosyasına kaydet.",
             style = MaterialTheme.typography.bodyLarge,
         )
         Button(

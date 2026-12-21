@@ -111,11 +111,20 @@ interface QuestionDao {
     @Query("SELECT * FROM local_state WHERE name LIKE 'exam:%' ORDER BY rowid")
     suspend fun readExamState(): List<LocalState>
 
+    @Query("SELECT * FROM local_state WHERE name LIKE 'study-set:%' ORDER BY rowid DESC")
+    fun observeStudySets(): Flow<List<LocalState>>
+
+    @Query("SELECT * FROM local_state WHERE name LIKE 'study-set:%' ORDER BY rowid DESC")
+    suspend fun readStudySets(): List<LocalState>
+
     @Insert(onConflict = androidx.room.OnConflictStrategy.IGNORE)
     suspend fun insertLocalState(state: LocalState)
 
     @Upsert
     suspend fun writeLocalState(state: LocalState)
+
+    @Update
+    suspend fun updateLocalState(state: LocalState): Int
 
     @Query("DELETE FROM local_state WHERE name = :name")
     suspend fun clearLocalState(name: String)
@@ -362,6 +371,7 @@ class Notebook(
     private val rules: ReviewRules = ReviewRules(),
 ) {
     private val dao = database.questions()
+    internal val studySets = StudySetStore(database)
     val questions = dao.observeAll()
     val reviews = dao.observeReviews()
     val saveCount = dao.observeSaveCount()

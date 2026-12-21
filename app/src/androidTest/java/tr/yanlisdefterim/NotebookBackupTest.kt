@@ -244,6 +244,64 @@ class NotebookBackupTest {
         assertEquals(listOf(unscored), destination.exams.snapshot().results)
     }
 
+    @Test
+    fun studySetsSurviveRestoreWithDifferentQuestionIdsAndExcludeDeletedQuestions() = runBlocking {
+        val source = notebook("study-sets-source")
+        val destination = notebook("study-sets-destination")
+        repeat(3) { source.notebook.save(null, draft().copy(prompt = "Soru ${it + 1}")) }
+        val questions = source.notebook.questions.first().sortedBy(Question::id)
+        source.notebook.studySets.save("Konu tekrarı", listOf(questions[2].id, questions[0].id, questions[1].id))
+        source.notebook.delete(questions[1])
+        destination.notebook.save(null, draft().copy(prompt = "Daha önce eklenen soru"))
+        val archive = ByteArrayOutputStream()
+        assertEquals(2, source.backup.exportTo { archive })
+
+        val prepared = destination.backup.prepareImport { archive.toByteArray().inputStream() }
+        try {
+            assertEquals(1, prepared.preview.studySetsAdded)
+            assertEquals(1, destination.backup.applyImport(prepared).studySetsAdded)
+        } finally {
+            prepared.close()
+        }
+        val restored = destination.notebook.studySets.snapshot().single()
+        assertEquals("Konu tekrarı", restored.name)
+        assertEquals(listOf(questions[2].backupKey, questions[0].backupKey), restored.questionKeys)
+        val byKey = destination.notebook.questions.first().associateBy(Question::backupKey)
+        assertEquals(listOf("Soru 3", "Soru 1"), restored.questionKeys.map { byKey.getValue(it).prompt })
+        assertNotEquals(questions[0].id, byKey.getValue(questions[0].backupKey).id)
+        assertEquals(0, destination.backup.importFrom { archive.toByteArray().inputStream() }.studySetsAdded)
+        assertEquals(listOf(restored), destination.notebook.studySets.snapshot())
+
+        destination.notebook.studySets.delete(restored)
+        assertTrue(destination.notebook.studySets.snapshot().isEmpty())
+        assertEquals(3, destination.notebook.questions.first().size)
+    }
+
+    @Test
+    fun renamedStudyListSurvivesBackupAfterItsLastQuestionIsDeleted() = runBlocking {
+        val source = notebook("empty-study-set-source")
+        val destination = notebook("empty-study-set-destination")
+        source.notebook.save(null, draft())
+        val question = source.notebook.questions.first().single()
+        val store = source.notebook.studySets
+        store.save("Fen", listOf(question.id))
+        val original = store.snapshot().single()
+        store.rename(original, "  Işık tekrarı  ")
+        val renamed = store.snapshot().single()
+        assertEquals(original.copy(name = "Işık tekrarı"), renamed)
+        source.notebook.delete(question)
+
+        val archive = ByteArrayOutputStream()
+        assertEquals(0, source.backup.exportTo { archive })
+        assertEquals(1, destination.backup.importFrom { archive.toByteArray().inputStream() }.studySetsAdded)
+        assertEquals(renamed.copy(questionKeys = emptyList()), destination.notebook.studySets.snapshot().single())
+
+        store.delete(renamed)
+        val failedRename = runCatching { store.rename(renamed, "Eski liste") }
+        assertTrue(failedRename.isFailure)
+        assertTrue(store.snapshot().isEmpty())
+    }
+
     private fun notebook(folder: String): Fixture {
         val data = File(root, folder).apply { mkdirs() }
         val storage = object : ContextWrapper(context) {

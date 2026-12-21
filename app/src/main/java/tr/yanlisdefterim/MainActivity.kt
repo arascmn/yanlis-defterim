@@ -220,6 +220,12 @@ private fun NotebookApp(
     var worksheetSelection by rememberSaveable { mutableStateOf<LongArray?>(null) }
     val openEditor = { navigator.navigate("editor/0") { launchSingleTop = true } }
     val openCamera = { navigator.navigate("editor/0?camera=true") { launchSingleTop = true } }
+    val openWorksheet = { ids: List<Long> ->
+        navigator.navigate("worksheet/${ids.joinToString(",")}") { launchSingleTop = true }
+    }
+    val openSelectedQuiz = { ids: List<Long> ->
+        navigator.navigate("self-test?ids=${ids.joinToString(",")}") { launchSingleTop = true }
+    }
     val closeEditor = { navigator.popBackStack(); Unit }
 
     val shareState by sharedImage.state.collectAsStateWithLifecycle()
@@ -291,6 +297,7 @@ private fun NotebookApp(
                             "appearance" -> "Görünümler"
                             "study" -> "Genel Bakış"
                             "self-test?ids={ids}" -> "Kendini Sına"
+                            "study-sets" -> "Çalışma listeleri"
                             "backup" -> "Yedekleme"
                             "worksheet/{ids}" -> "Çalışma kâğıdı"
                             else -> if (current?.arguments?.getLong("id") == 0L) "Soru ekle" else "Soruyu düzenle"
@@ -366,19 +373,31 @@ private fun NotebookApp(
                     )
                 }
                 composable(Tab.NOTEBOOK.route) {
+                    var saveSetIds by rememberSaveable { mutableStateOf<LongArray?>(null) }
                     NotebookScreen(
                         entries, notebook.photos, currentDay.toEpochDay(),
                         pdfSelection = worksheetSelection,
                         onPdfSelection = { worksheetSelection = it },
-                        onPdfPreview = { ids ->
-                            navigator.navigate("worksheet/${ids.joinToString(",")}") { launchSingleTop = true }
-                        },
-                        onSolveSelection = { ids ->
-                            navigator.navigate("self-test?ids=${ids.joinToString(",")}") { launchSingleTop = true }
+                        onPdfPreview = openWorksheet,
+                        onSolveSelection = openSelectedQuiz,
+                        onSaveStudySet = { saveSetIds = it.toLongArray() },
+                        onOpenStudySets = {
+                            navigator.navigate("study-sets") { launchSingleTop = true }
                         },
                     ) { id ->
                         navigator.navigate("editor/$id") { launchSingleTop = true }
                     }
+                    saveSetIds?.let { ids ->
+                        StudySetNameDialog(onDismiss = { saveSetIds = null }) { name ->
+                            notebook.studySets.save(name, ids.toList())
+                            saveSetIds = null
+                            worksheetSelection = null
+                            navigator.navigate("study-sets") { launchSingleTop = true }
+                        }
+                    }
+                }
+                composable("study-sets") {
+                    StudySetsScreen(entries, notebook.studySets, openSelectedQuiz, openWorksheet)
                 }
                 composable("worksheet/{ids}", arguments = listOf(navArgument("ids") { type = NavType.StringType })) { entry ->
                     val ids = remember(entry) {
