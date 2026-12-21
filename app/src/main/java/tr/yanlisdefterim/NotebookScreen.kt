@@ -67,6 +67,8 @@ internal fun NotebookScreen(
     onPdfSelection: ((LongArray?) -> Unit)? = null,
     onPdfPreview: (List<Long>) -> Unit = {},
     onSolveSelection: ((List<Long>) -> Unit)? = null,
+    onSaveStudySet: ((List<Long>) -> Unit)? = null,
+    onOpenStudySets: (() -> Unit)? = null,
     onOpen: (Long) -> Unit,
 ) {
     if (entries == null) {
@@ -121,6 +123,11 @@ internal fun NotebookScreen(
                                 enabled = selected.isNotEmpty(),
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text("PDF önizle") }
+                            if (onSaveStudySet != null) TextButton(
+                                onClick = { onSaveStudySet(selected) },
+                                enabled = selected.isNotEmpty(),
+                                modifier = Modifier.heightIn(min = 48.dp),
+                            ) { Text("Liste olarak kaydet") }
                             TextButton(
                                 onClick = { onPdfSelection?.invoke(null) },
                                 modifier = Modifier.heightIn(min = 48.dp),
@@ -162,12 +169,18 @@ internal fun NotebookScreen(
                 }
             }
         }
-        if (selected == null && onPdfSelection != null && entries.isNotEmpty()) {
+        if (selected == null && (onPdfSelection != null || onOpenStudySets != null)) {
             item(key = "worksheet-entry") {
-                TextButton(
-                    onClick = { onPdfSelection(longArrayOf()) },
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text(if (onSolveSelection == null) "PDF için seç" else "Soru seç") }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (onPdfSelection != null && entries.isNotEmpty()) TextButton(
+                        onClick = { onPdfSelection(longArrayOf()) },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(if (onSolveSelection == null) "PDF için seç" else "Soru seç") }
+                    if (onOpenStudySets != null) TextButton(
+                        onClick = onOpenStudySets,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text("Çalışma listeleri") }
+                }
             }
         }
         if (filtered.isEmpty()) {

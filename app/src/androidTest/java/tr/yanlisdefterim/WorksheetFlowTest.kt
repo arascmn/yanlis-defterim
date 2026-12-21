@@ -79,6 +79,7 @@ class WorksheetFlowTest {
         val entries = listOf(question(1), question(2, Subject.FEN).copy(correctAnswer = ""), question(3))
         var worksheetIds = emptyList<Long>()
         var testIds = emptyList<Long>()
+        var savedSetIds = emptyList<Long>()
         compose.setContent {
             NotebookTheme {
                 NotebookScreen(
@@ -86,6 +87,7 @@ class WorksheetFlowTest {
                     pdfSelection = longArrayOf(3, 2, 1),
                     onPdfPreview = { worksheetIds = it },
                     onSolveSelection = { testIds = it },
+                    onSaveStudySet = { savedSetIds = it },
                     onOpen = {},
                 )
             }
@@ -93,9 +95,11 @@ class WorksheetFlowTest {
         compose.onNodeWithText("Kendini Sına için 2 cevaplı soru hazır.").assertIsDisplayed()
         compose.onNodeWithText("Seçtiklerini çöz").performClick()
         compose.onNodeWithText("PDF önizle").performClick()
+        compose.onNodeWithText("Liste olarak kaydet").performClick()
         compose.runOnIdle {
             assertEquals(listOf(3L, 1L), testIds)
             assertEquals(listOf(3L, 2L, 1L), worksheetIds)
+            assertEquals(worksheetIds, savedSetIds)
         }
     }
 
