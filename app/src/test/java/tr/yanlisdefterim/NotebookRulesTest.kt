@@ -49,6 +49,20 @@ class NotebookRulesTest {
     }
 
     @Test
+    fun pendingBatchKeepsSubjectAndTurkishSearchFilters() {
+        val current = question(1, null).copy(correctAnswer = "")
+        val unrelated = current.copy(id = 2, topic = "Basınç")
+        val otherSubject = current.copy(id = 3, subject = Subject.MATEMATIK.name)
+        val answered = current.copy(id = 4, correctAnswer = "A")
+        val next = current.copy(id = 5)
+        val entries = listOf(current, unrelated, otherSubject, answered, next)
+
+        assertEquals(5L, nextPendingQuestionId(entries, current.id, Subject.FEN.name, "IŞIK"))
+        assertEquals(null, nextPendingQuestionId(entries.dropLast(1), current.id, Subject.FEN.name, "IŞIK"))
+        assertEquals(3L, nextPendingQuestionId(entries.dropLast(1), current.id, "", "IŞIK"))
+    }
+
+    @Test
     fun completedReviewsIncludeLearnedAndPreviouslyRatedCardsWhenTheyAreDueAgain() {
         val learned = question(1, null).copy(streak = 3)
         val dueAgain = question(2, localDay)

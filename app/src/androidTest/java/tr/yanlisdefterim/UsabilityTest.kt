@@ -2,6 +2,7 @@ package tr.yanlisdefterim
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
@@ -17,6 +18,7 @@ import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -31,6 +33,7 @@ import androidx.core.content.edit
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.filters.SdkSuppress
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertEquals
 import org.junit.After
@@ -221,6 +224,54 @@ class UsabilityTest {
     }
 
     @Test
+    fun completedReviewCanClearFiltersAndStartAShortPracticeAtLargeTextSize() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        val database = Room.inMemoryDatabaseBuilder(context, NotebookDatabase::class.java).build()
+        val today = LocalDate.of(2026, 12, 14).toEpochDay()
+        val cards = (1L..11L).map { id ->
+            question(id, "Cevap $id").copy(
+                topic = "Işık $id",
+                subject = if (id <= 4) Subject.FEN.name else Subject.MATEMATIK.name,
+            )
+        }
+        var practice = emptyList<Question>()
+        try {
+            val notebook = Notebook(database, QuestionPhotos(context))
+            compose.setContent {
+                CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+                    NotebookTheme {
+                        ReviewScreen(
+                            entries = cards, notebook = notebook, today = today, run = null,
+                            busy = false, error = null, canUndo = false, onStart = { _, _ -> },
+                            onRate = { _, _, _ -> }, onUndo = {}, onExit = {}, onReset = {},
+                            onRetry = { practice = it }, onEnd = {}, onAdd = {}, onEdit = {},
+                            reviews = cards.map { ReviewEvent("completed-${it.id}", it.id, today, ReviewResult.SOLVED.name) },
+                        )
+                    }
+                }
+            }
+            compose.onNodeWithText("Tamamlanmış tekrarlar").performClick()
+            compose.onNodeWithText("11 kart bulundu").assertIsDisplayed()
+            compose.onNodeWithText("10 kart").assertHasClickAction()
+            compose.onNodeWithText("Tüm dersler").performClick()
+            compose.onNodeWithText("İngilizce").performClick()
+            compose.onNodeWithText("Eşleşen kart yok").assertIsDisplayed()
+            compose.onNodeWithText("Filtreleri temizle").performClick()
+            compose.onNodeWithText("11 kart bulundu").assertIsDisplayed()
+            compose.onNodeWithText("Tüm dersler").performClick()
+            compose.onNodeWithText("Fen Bilimleri").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("IŞIK")
+            compose.onNodeWithText("4 kart bulundu").assertIsDisplayed()
+            compose.onNodeWithText("4 kart").assertHasClickAction()
+            compose.onNodeWithText("10 kart").assertDoesNotExist()
+            compose.onNodeWithText("3 kart").performClick()
+            compose.runOnIdle { assertEquals(listOf(cards[3], cards[2], cards[1]), practice) }
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun coachExplainsAndStartsTheRecommendedDueSessionAtLargeTextSize() {
         val today = LocalDate.of(2026, 12, 14).toEpochDay()
         val planned = AtomicBoolean()
@@ -296,7 +347,7 @@ class UsabilityTest {
     }
 
     @Test
-    fun expandedQuestionPhotoHasZoomAndCloseActionsAtLargeTextSize() {
+    fun expandedQuestionPhotoRestoresZoomAndCanCloseAtLargeTextSize() {
         val context: Context = ApplicationProvider.getApplicationContext()
         val photo = File.createTempFile("readable-question-", ".jpg", context.cacheDir)
         try {
@@ -306,7 +357,8 @@ class UsabilityTest {
             } finally {
                 image.recycle()
             }
-            compose.setContent {
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent {
                 CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
                     NotebookTheme { QuestionPhoto(photo) }
                 }
@@ -322,33 +374,46 @@ class UsabilityTest {
             compose.onNodeWithContentDescription("Uzaklaştır").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Yakınlaştır").assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription("Uzaklaştır").assertIsEnabled()
+            restoration.emulateSavedInstanceStateRestore()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasContentDescription("Büyütülmüş soru fotoğrafı")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Uzaklaştır").assertIsEnabled()
             compose.onNodeWithText("Sıfırla").assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription("Uzaklaştır").assertIsNotEnabled()
             compose.onNodeWithContentDescription("Kapat").assertIsDisplayed().performClick()
             compose.onNodeWithContentDescription("Büyütülmüş soru fotoğrafı").assertDoesNotExist()
             compose.onNodeWithContentDescription("Soru fotoğrafı").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Soru fotoğrafı").performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasContentDescription("Büyütülmüş soru fotoğrafı")).fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithContentDescription("Uzaklaştır").assertIsNotEnabled()
         } finally {
             photo.delete()
         }
     }
 
     @Test
-    fun teacherPreviewSharesOnlyExplicitlySelectedNotes() {
+    fun teacherPreviewKeepsTheReviewedTextAndBackPreservesNoteSelection() {
         val today = LocalDate.of(2026, 12, 15).toEpochDay()
         val first = question(1, "").copy(topic = "Oran", prompt = "Özel soru metni", nextStep = "Seçilen not")
         val second = question(2, "").copy(topic = "Geometri", source = "Özel kaynak", nextStep = "Seçilmeyen not")
+        val entries = mutableStateOf(listOf(first, second))
         compose.setContent {
-            NotebookTheme {
-                StudyScreen(
-                    entries = listOf(first, second),
-                    reviews = emptyList(),
-                    today = today,
-                    onOpen = {},
-                    onPractice = {},
-                    onCoachStart = { _, _ -> },
-                    onAdd = {},
-                    resumeReview = null,
-                )
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.5f)) {
+                NotebookTheme {
+                    StudyScreen(
+                        entries = entries.value,
+                        reviews = emptyList(),
+                        today = today,
+                        onOpen = {},
+                        onPractice = {},
+                        onCoachStart = { _, _ -> },
+                        onAdd = {},
+                        resumeReview = null,
+                    )
+                }
             }
         }
 
@@ -368,6 +433,16 @@ class UsabilityTest {
         compose.onNodeWithText("Seçilmeyen not", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Özel soru metni", substring = true).assertDoesNotExist()
         compose.onNodeWithText("Özel kaynak", substring = true).assertDoesNotExist()
+        compose.runOnIdle { entries.value = listOf(first.copy(nextStep = "Sonradan değişen not"), second) }
+        compose.onNodeWithText("Seçilen not", substring = true).assertExists()
+        compose.onNodeWithText("Sonradan değişen not", substring = true).assertDoesNotExist()
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(5_000) {
+            compose.onAllNodes(hasText("Önizle")).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Önizle").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Sonradan değişen not", substring = true).assertExists()
+        compose.onNodeWithText("Seçilmeyen not", substring = true).assertDoesNotExist()
     }
 
     private fun question(id: Long, answer: String) = Question(

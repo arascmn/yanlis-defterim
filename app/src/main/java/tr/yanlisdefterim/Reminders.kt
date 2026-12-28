@@ -31,6 +31,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +58,7 @@ import java.util.concurrent.TimeUnit
 private const val CHANNEL = "daily_review"
 private const val WORK = "daily-review-reminder"
 private const val NOTIFICATION_ID = 41
+private enum class ReminderAccess { ALLOWED, APP_BLOCKED, CHANNEL_BLOCKED }
 
 internal fun nextReminder(now: ZonedDateTime, time: LocalTime = LocalTime.of(19, 0)): ZonedDateTime {
     val today = now.toLocalDate().atTime(time).atZone(now.zone)
@@ -74,17 +76,27 @@ private class ReviewReminders(private val context: Context) {
         if (enabled) schedule(ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
     }
 
-    fun systemAllowsNotifications(): Boolean {
+    fun notificationAccess(): ReminderAccess {
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
-        ) return false
-        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false
+        ) return ReminderAccess.APP_BLOCKED
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return ReminderAccess.APP_BLOCKED
         if (Build.VERSION.SDK_INT >= 26) {
             val channel = context.getSystemService(NotificationManager::class.java).getNotificationChannel(CHANNEL)
-            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return false
+            if (channel?.importance == NotificationManager.IMPORTANCE_NONE) return ReminderAccess.CHANNEL_BLOCKED
         }
-        return true
+        return ReminderAccess.ALLOWED
+    }
+
+    fun settingsIntent(): Intent = when {
+        Build.VERSION.SDK_INT >= 26 && notificationAccess() == ReminderAccess.CHANNEL_BLOCKED ->
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL)
+        Build.VERSION.SDK_INT >= 26 ->
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
     }
 
     fun setEnabled(value: Boolean) {
@@ -120,7 +132,7 @@ class ReviewReminderWorker(context: Context, params: WorkerParameters) : Corouti
     @SuppressLint("MissingPermission")
     override suspend fun doWork(): Result {
         val reminders = ReviewReminders(applicationContext)
-        if (!reminders.enabled || !reminders.systemAllowsNotifications()) return Result.success()
+        if (!reminders.enabled || reminders.notificationAccess() != ReminderAccess.ALLOWED) return Result.success()
         val notebook = (applicationContext as NotebookApplication).notebook
         val ready = notebook.countDue()
         if (!reminders.enabled) return Result.success()
@@ -158,22 +170,23 @@ fun ReminderCard() {
     val reminders = remember(context) { ReviewReminders(context.applicationContext) }
     var time by remember { mutableStateOf(reminders.time) }
     var enabled by remember { mutableStateOf(reminders.enabled) }
-    var allowed by remember { mutableStateOf(reminders.systemAllowsNotifications()) }
-    var showSettings by remember { mutableStateOf(enabled && !allowed) }
+    var access by remember { mutableStateOf(reminders.notificationAccess()) }
+    val allowed = access == ReminderAccess.ALLOWED
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        allowed = reminders.systemAllowsNotifications()
-        if (allowed) {
+        access = reminders.notificationAccess()
+        if (access == ReminderAccess.ALLOWED) {
             reminders.setEnabled(true)
             enabled = true
         }
-        showSettings = !allowed
+        showSettings = access != ReminderAccess.ALLOWED
     }
 
     DisposableEffect(lifecycle, reminders) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                allowed = reminders.systemAllowsNotifications()
-                if (allowed) showSettings = false
+                access = reminders.notificationAccess()
+                if (access == ReminderAccess.ALLOWED) showSettings = false
             }
         }
         lifecycle.lifecycle.addObserver(observer)
@@ -229,15 +242,14 @@ fun ReminderCard() {
                 }, time.hour, time.minute, true).show()
             }) { Text("Hatırlatma saati · ${time.format(DateTimeFormatter.ofPattern("HH:mm"))}") }
             if (showSettings || (enabled && !allowed)) {
-                Text("Bildirimleri Android ayarlarından açabilirsin.", style = MaterialTheme.typography.bodyMedium)
+                val blockedChannel = access == ReminderAccess.CHANNEL_BLOCKED
+                Text(
+                    if (blockedChannel) "Android’de tekrar hatırlatmaları kapalı." else "Bildirimleri Android ayarlarından açabilirsin.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
                 TextButton(onClick = {
-                    val settings = if (Build.VERSION.SDK_INT >= 26) {
-                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
-                    } else {
-                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null))
-                    }
-                    context.startActivity(settings)
-                }) { Text("Bildirim ayarları") }
+                    context.startActivity(reminders.settingsIntent())
+                }) { Text(if (blockedChannel) "Hatırlatma bildirim ayarları" else "Bildirim ayarları") }
             }
         }
     }

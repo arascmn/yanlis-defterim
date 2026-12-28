@@ -69,7 +69,7 @@ internal fun NotebookScreen(
     onSolveSelection: ((List<Long>) -> Unit)? = null,
     onSaveStudySet: ((List<Long>) -> Unit)? = null,
     onOpenStudySets: (() -> Unit)? = null,
-    onOpen: (Long) -> Unit,
+    onOpen: (id: Long, subject: String, query: String) -> Unit,
 ) {
     if (entries == null) {
         LoadingPage()
@@ -227,7 +227,7 @@ internal fun NotebookScreen(
                         enabled = selected == null || checked == true || selected.size < MAX_WORKSHEET_QUESTIONS,
                     ) {
                         if (selected == null) {
-                            onOpen(question.id)
+                            onOpen(question.id, subject, query)
                         } else {
                             val next = when {
                                 checked == true -> selected - question.id

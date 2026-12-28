@@ -361,6 +361,14 @@ fun matchesSearch(question: Question, query: String): Boolean {
     return searchKey(query).split(Regex("\\s+")).all { term -> fields.any { term in it } }
 }
 
+internal fun nextPendingQuestionId(entries: List<Question>, currentId: Long?, subject: String, query: String): Long? {
+    val currentSubject = entries.firstOrNull { it.id == currentId }?.subject
+    val remaining = entries.filter {
+        it.id != currentId && !it.hasAnswer && (subject.isEmpty() || it.subject == subject) && matchesSearch(it, query)
+    }
+    return (remaining.firstOrNull { it.subject == currentSubject } ?: remaining.firstOrNull())?.id
+}
+
 data class SaveReceipt(val saves: Long)
 
 private data class SaveChange(val previousPhoto: String?, val receipt: SaveReceipt?)

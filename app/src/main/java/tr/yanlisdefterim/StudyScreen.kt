@@ -68,7 +68,7 @@ fun StudyScreen(
         return
     }
     var showTeacherList by rememberSaveable { mutableStateOf(false) }
-    var previewTeacherList by rememberSaveable { mutableStateOf(false) }
+    var teacherPreview by rememberSaveable { mutableStateOf<String?>(null) }
     var noteIds by rememberSaveable { mutableStateOf(arrayListOf<Long>()) }
     var mixedTopics by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val context = LocalContext.current
@@ -205,6 +205,7 @@ fun StudyScreen(
             item {
                 TextButton(onClick = {
                     noteIds = arrayListOf()
+                    teacherPreview = null
                     showTeacherList = true
                 }) {
                     Text("Öğretmene sorulacaklar (${askTeacher.size})")
@@ -226,27 +227,22 @@ fun StudyScreen(
             )
         }
     }
-    if (showTeacherList && askTeacher.isNotEmpty()) {
-        val list = askTeacher.joinToString("\n") { card ->
-            val label = "${Subject.labelFor(card.subject)} · ${card.topic.ifBlank { "Konu eklenmemiş" }}"
-            val note = if (card.id in noteIds) card.shareableNote() else ""
-            if (note.isBlank()) "• $label" else "• $label\n  $note"
-        }
-        val shareText = "Öğretmenime sormak istediğim sorular\n$list"
-        val close = {
-            showTeacherList = false
-            previewTeacherList = false
+    val preview = teacherPreview
+    if (showTeacherList && (askTeacher.isNotEmpty() || preview != null)) {
+        val goBack = {
+            if (preview == null || askTeacher.isEmpty()) showTeacherList = false
+            teacherPreview = null
         }
         AlertDialog(
-            onDismissRequest = close,
-            title = { Text(if (previewTeacherList) "Paylaşım önizlemesi" else "Öğretmene sorulacaklar") },
+            onDismissRequest = goBack,
+            title = { Text(if (preview != null) "Paylaşım önizlemesi" else "Öğretmene sorulacaklar") },
             text = {
                 Column(
                     Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    if (previewTeacherList) {
-                        Text(shareText)
+                    if (preview != null) {
+                        Text(preview)
                     } else {
                         Text("Ders ve konu başlıkları paylaşılır. Paylaşmak istediğin notları seç.")
                         askTeacher.forEach { card ->
@@ -274,18 +270,25 @@ fun StudyScreen(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    if (previewTeacherList) {
+                    if (preview != null) {
                         val share = Intent(Intent.ACTION_SEND).apply {
                             type = "text/plain"
-                            putExtra(Intent.EXTRA_TEXT, shareText)
+                            putExtra(Intent.EXTRA_TEXT, preview)
                         }
                         context.startActivity(Intent.createChooser(share, "Soru listesini paylaş"))
-                    } else previewTeacherList = true
-                }) { Text(if (previewTeacherList) "Paylaş" else "Önizle") }
+                    } else {
+                        val list = askTeacher.joinToString("\n") { card ->
+                            val label = "${Subject.labelFor(card.subject)} · ${card.topic.ifBlank { "Konu eklenmemiş" }}"
+                            val note = if (card.id in noteIds) card.shareableNote() else ""
+                            if (note.isBlank()) "• $label" else "• $label\n  $note"
+                        }
+                        teacherPreview = "Öğretmenime sormak istediğim sorular\n$list"
+                    }
+                }) { Text(if (preview != null) "Paylaş" else "Önizle") }
             },
             dismissButton = {
-                TextButton(onClick = { if (previewTeacherList) previewTeacherList = false else close() }) {
-                    Text(if (previewTeacherList) "Geri" else "Kapat")
+                TextButton(onClick = goBack) {
+                    Text(if (preview != null) "Geri" else "Kapat")
                 }
             },
         )

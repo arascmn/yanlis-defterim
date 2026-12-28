@@ -32,6 +32,8 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -134,7 +136,7 @@ internal fun loadPreview(file: File, maxEdge: Int): Preview =
 
 @Composable
 fun QuestionPhoto(file: File, thumbnail: Boolean = false, modifier: Modifier = Modifier) {
-    var expanded by remember(file) { mutableStateOf(false) }
+    var expanded by rememberSaveable(file) { mutableStateOf(false) }
     val preview = loadPreview(file, if (thumbnail) 180 else 1200)
     val bitmap = preview.bitmap
     Surface(
@@ -174,8 +176,8 @@ private fun ExpandedPhoto(file: File, onClose: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 28 && !lowRam) 4096 else 2048
     }
     val preview = loadPreview(file, maxEdge)
-    var scale by remember(file) { mutableFloatStateOf(1f) }
-    var offset by remember(file) { mutableStateOf(Offset.Zero) }
+    var scale by rememberSaveable(file) { mutableFloatStateOf(1f) }
+    var panFraction by rememberSaveable(file, stateSaver = photoPanSaver) { mutableStateOf(Offset.Zero) }
     var viewport by remember { mutableStateOf(IntSize.Zero) }
 
     Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -184,11 +186,10 @@ private fun ExpandedPhoto(file: File, onClose: () -> Unit) {
                 preview.bitmap?.let { bitmap ->
                     fun zoom(multiplier: Float, anchor: Offset = Offset.Zero, pan: Offset = Offset.Zero) {
                         val next = (scale * multiplier).coerceIn(1f, 5f)
-                        val fit = minOf(viewport.width.toFloat() / bitmap.width, viewport.height.toFloat() / bitmap.height)
-                        val maxX = ((bitmap.width * fit * next - viewport.width) / 2).coerceAtLeast(0f)
-                        val maxY = ((bitmap.height * fit * next - viewport.height) / 2).coerceAtLeast(0f)
+                        val imageSize = IntSize(bitmap.width, bitmap.height)
+                        val offset = PhotoPanGeometry(imageSize, viewport, scale).offset(panFraction)
                         val moved = anchor + (offset - anchor) * (next / scale) + pan
-                        offset = Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY))
+                        panFraction = PhotoPanGeometry(imageSize, viewport, next).fraction(moved)
                         scale = next
                     }
                     Box(
@@ -202,6 +203,8 @@ private fun ExpandedPhoto(file: File, onClose: () -> Unit) {
                         Image(
                             bitmap.asImageBitmap(), "Büyütülmüş soru fotoğrafı",
                             Modifier.fillMaxSize().graphicsLayer {
+                                val imageSize = IntSize(bitmap.width, bitmap.height)
+                                val offset = PhotoPanGeometry(imageSize, viewport, scale).offset(panFraction)
                                 scaleX = scale
                                 scaleY = scale
                                 translationX = offset.x
@@ -220,7 +223,7 @@ private fun ExpandedPhoto(file: File, onClose: () -> Unit) {
                                 modifier = Modifier.semantics { contentDescription = "Uzaklaştır" }) { Text("−") }
                             TextButton(onClick = {
                                 scale = 1f
-                                offset = Offset.Zero
+                                panFraction = Offset.Zero
                             }, enabled = scale > 1f) { Text("Sıfırla") }
                             TextButton(onClick = { zoom(1.6f) }, enabled = scale < 5f,
                                 modifier = Modifier.semantics { contentDescription = "Yakınlaştır" }) { Text("+") }
@@ -236,4 +239,27 @@ private fun ExpandedPhoto(file: File, onClose: () -> Unit) {
             }
         }
     }
+}
+
+private val photoPanSaver = Saver<Offset, FloatArray>(
+    save = { floatArrayOf(it.x, it.y) },
+    restore = { Offset(it[0], it[1]) },
+)
+
+internal class PhotoPanGeometry(image: IntSize, viewport: IntSize, scale: Float) {
+    private val fit = minOf(viewport.width.toFloat() / image.width, viewport.height.toFloat() / image.height)
+    private val width = image.width * fit * scale
+    private val height = image.height * fit * scale
+    private val maxX = ((width - viewport.width) / 2).coerceAtLeast(0f)
+    private val maxY = ((height - viewport.height) / 2).coerceAtLeast(0f)
+
+    fun offset(fraction: Offset) = clamp(Offset(fraction.x * width, fraction.y * height))
+
+    fun fraction(offset: Offset): Offset {
+        if (width == 0f || height == 0f) return Offset.Zero
+        val visible = clamp(offset)
+        return Offset(visible.x / width, visible.y / height)
+    }
+
+    private fun clamp(offset: Offset) = Offset(offset.x.coerceIn(-maxX, maxX), offset.y.coerceIn(-maxY, maxY))
 }

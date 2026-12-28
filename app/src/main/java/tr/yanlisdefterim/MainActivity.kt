@@ -1,6 +1,7 @@
 package tr.yanlisdefterim
 
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
@@ -220,6 +221,12 @@ private fun NotebookApp(
     var worksheetSelection by rememberSaveable { mutableStateOf<LongArray?>(null) }
     val openEditor = { navigator.navigate("editor/0") { launchSingleTop = true } }
     val openCamera = { navigator.navigate("editor/0?camera=true") { launchSingleTop = true } }
+    val openPending = { id: Long, subject: String, query: String ->
+        // Keep a literal "null" search distinct from Navigation's null argument.
+        val encodedQuery = Uri.encode(" ${query.trim()}")
+        val route = "editor/$id?pending=true&pendingSubject=${Uri.encode(subject)}&pendingQuery=$encodedQuery"
+        navigator.navigate(route) { launchSingleTop = true }
+    }
     val openWorksheet = { ids: List<Long> ->
         navigator.navigate("worksheet/${ids.joinToString(",")}") { launchSingleTop = true }
     }
@@ -384,7 +391,7 @@ private fun NotebookApp(
                         onOpenStudySets = {
                             navigator.navigate("study-sets") { launchSingleTop = true }
                         },
-                    ) { id ->
+                    ) { id, _, _ ->
                         navigator.navigate("editor/$id") { launchSingleTop = true }
                     }
                     saveSetIds?.let { ids ->
@@ -513,9 +520,7 @@ private fun NotebookApp(
                     )
                 }
                 composable("pending") {
-                    NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true) { id ->
-                        navigator.navigate("editor/$id?pending=true") { launchSingleTop = true }
-                    }
+                    NotebookScreen(entries, notebook.photos, currentDay.toEpochDay(), pendingOnly = true, onOpen = openPending)
                 }
                 composable("backup") {
                     val model: BackupModel = viewModel()
@@ -525,7 +530,7 @@ private fun NotebookApp(
                     AppearanceScreen(saves, appearance, settings, credits)
                 }
                 composable(
-                    "editor/{id}?camera={camera}&subject={subject}&saves={saves}&pending={pending}",
+                    "editor/{id}?camera={camera}&subject={subject}&saves={saves}&pending={pending}&pendingSubject={pendingSubject}&pendingQuery={pendingQuery}",
                     arguments = listOf(
                         navArgument("id") { type = NavType.LongType },
                         navArgument("camera") {
@@ -544,14 +549,22 @@ private fun NotebookApp(
                             type = NavType.BoolType
                             defaultValue = false
                         },
+                        navArgument("pendingSubject") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
+                        navArgument("pendingQuery") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
                     ),
                 ) { entry ->
                     val args = requireNotNull(entry.arguments)
                     val id = args.getLong("id").takeIf { it > 0 }
+                    val pendingSubject = args.getString("pendingSubject").orEmpty()
+                    val pendingQuery = args.getString("pendingQuery").orEmpty().trim()
                     val nextPendingId = if (args.getBoolean("pending")) {
-                        val pendingSubject = entries?.firstOrNull { it.id == id }?.subject
-                        val remaining = entries.orEmpty().filter { it.id != id && !it.hasAnswer }
-                        (remaining.firstOrNull { it.subject == pendingSubject } ?: remaining.firstOrNull())?.id
+                        nextPendingQuestionId(entries.orEmpty(), id, pendingSubject, pendingQuery)
                     } else {
                         null
                     }
@@ -570,7 +583,7 @@ private fun NotebookApp(
                                 val savedCount = receipt?.saves ?: 0
                                 navigator.navigate("editor/0?camera=true&subject=${continuation.subject}&saves=$savedCount")
                             }
-                            is EditorContinuation.Pending -> navigator.navigate("editor/${continuation.id}?pending=true")
+                            is EditorContinuation.Pending -> openPending(continuation.id, pendingSubject, pendingQuery)
                             null -> showFeedback(receipt)
                         }
                     }

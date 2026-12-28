@@ -51,7 +51,7 @@ class WorksheetFlowTest {
                     pdfSelection = selected.value,
                     onPdfSelection = { selected.value = it },
                     onPdfPreview = { opened = it },
-                    onOpen = { error("Selection should not open the editor") },
+                    onOpen = { _, _, _ -> error("Selection should not open the editor") },
                 )
             }
         }
@@ -88,7 +88,7 @@ class WorksheetFlowTest {
                     onPdfPreview = { worksheetIds = it },
                     onSolveSelection = { testIds = it },
                     onSaveStudySet = { savedSetIds = it },
-                    onOpen = {},
+                    onOpen = { _, _, _ -> },
                 )
             }
         }
@@ -113,7 +113,7 @@ class WorksheetFlowTest {
                     entries, QuestionPhotos(context), today = 0,
                     pdfSelection = selected.value,
                     onPdfSelection = { selected.value = requireNotNull(it) },
-                    onOpen = {},
+                    onOpen = { _, _, _ -> },
                 )
             }
         }

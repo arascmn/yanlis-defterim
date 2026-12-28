@@ -72,11 +72,12 @@ data class ReviewRun(
 }
 
 @Composable
-fun ReviewChoices(dueCount: Int, unitLabel: String = "kart", onStart: (Int) -> Unit) {
+fun ReviewChoices(dueCount: Int, unitLabel: String = "kart", enabled: Boolean = true, onStart: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(3, 5, 10).map { minOf(it, dueCount) }.distinct().forEach { count ->
             OutlinedButton(
                 onClick = { onStart(count) },
+                enabled = enabled,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text("$count $unitLabel") }
         }
@@ -280,17 +281,22 @@ private fun CompletedReviewList(
                 if (cards.isEmpty()) {
                     EmptyPanel("Tamamlanmış kart yok", "Değerlendirdiğin kartları burada yeniden çalışabilirsin.")
                 } else {
-                    EmptyPanel("Eşleşen kart yok", "Aramayı veya ders filtresini değiştir.")
+                    EmptyPanel("Eşleşen kart yok", "Aramayı veya ders filtresini değiştir.") {
+                        OutlinedButton(
+                            onClick = {
+                                onQuery("")
+                                onSubject("")
+                            },
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Filtreleri temizle") }
+                    }
                 }
             }
         } else {
             item {
-                Text("Burada çalışmak sonraki tekrar tarihini değiştirmez.")
-                Button(
-                    onClick = { onPractice(matching.take(10)) },
-                    modifier = Modifier.padding(top = 8.dp).heightIn(min = 48.dp),
-                    enabled = !busy,
-                ) { Text("İlk ${minOf(matching.size, 10)} kartı çalış") }
+                Text("${matching.size} kart bulundu", Modifier.semantics { heading() })
+                Text("Prova için kart sayısını seç. Tekrar tarihlerin aynı kalır.")
+                ReviewChoices(matching.size, enabled = !busy) { count -> onPractice(matching.take(count)) }
             }
             items(matching, key = Question::id) { card ->
                 OutlinedButton(
