@@ -42,6 +42,8 @@ internal val builtInExamTemplates = listOf(
     ExamTemplate("ydt", "YKS · YDT", 4, listOf(ExamSection("Yabancı Dil", 80))),
 )
 
+internal val allBuiltInExamTemplates = builtInExamTemplates + combinedYksExamTemplates
+
 internal data class ExamAnswers(val correct: Int, val wrong: Int) {
     fun fits(section: ExamSection) = correct in 0..section.questions && wrong in 0..(section.questions - correct)
     fun net(divisor: Int) = correct - if (divisor == 0) 0.0 else wrong.toDouble() / divisor

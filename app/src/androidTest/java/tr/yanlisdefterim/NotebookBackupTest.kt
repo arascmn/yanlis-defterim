@@ -215,25 +215,32 @@ class NotebookBackupTest {
         val template = ExamTemplate("custom", "Okul denemesi", 3, listOf(ExamSection("Fen", 20)))
         val result = ExamResult("attempt", template, "Ocak denemesi", 20820, listOf(ExamAnswers(11, 6)), 386.25)
         val unscored = result.copy(id = "older", name = "Eski deneme", score = null)
+        val yks = combinedYksExamTemplates.single { it.id == "yks-say" }
+        val combined = ExamResult("yks-result", yks, "YKS denemesi", 20820,
+            yks.sections.map { ExamAnswers(it.questions, 0) })
         source.exams.addTemplate(template)
         source.exams.save(result)
         source.exams.save(unscored)
+        source.exams.save(combined)
         val output = ByteArrayOutputStream()
         source.backup.exportTo { output }
         val bytes = output.toByteArray()
 
         val prepared = destination.backup.prepareImport { bytes.inputStream() }
         try {
-            assertEquals(ImportResult(0, 0, 0, 2, 1), prepared.preview)
+            assertEquals(ImportResult(0, 0, 0, 3, 1), prepared.preview)
             assertTrue(destination.exams.snapshot().results.isEmpty())
             assertEquals(prepared.preview, destination.backup.applyImport(prepared))
         } finally {
             prepared.close()
         }
         assertEquals(listOf(template), destination.exams.snapshot().templates)
-        assertEquals(listOf(result, unscored), destination.exams.snapshot().results)
+        assertEquals(listOf(result, unscored, combined), destination.exams.snapshot().results)
         assertEquals(
-            listOf(ExamScore(386.25, ExamScoreKind.REPORTED), ExamScore(225.0, ExamScoreKind.CUSTOM)),
+            listOf(
+                ExamScore(386.25, ExamScoreKind.REPORTED), ExamScore(225.0, ExamScoreKind.CUSTOM),
+                ExamScore(500.0, ExamScoreKind.SAY_ESTIMATE),
+            ),
             destination.exams.snapshot().results.map(ExamResult::displayScore),
         )
 
@@ -241,7 +248,7 @@ class NotebookBackupTest {
         assertEquals(ImportResult(0, 0, 0), destination.backup.importFrom { bytes.inputStream() })
         assertEquals("Düzenlenen deneme", destination.exams.snapshot().results.first { it.id == result.id }.name)
         destination.exams.delete(result.id)
-        assertEquals(listOf(unscored), destination.exams.snapshot().results)
+        assertEquals(listOf(unscored, combined), destination.exams.snapshot().results)
     }
 
     @Test

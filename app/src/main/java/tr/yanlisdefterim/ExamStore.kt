@@ -47,11 +47,11 @@ internal fun ExamNotebook.toJson() = JSONObject()
 
 internal fun JSONObject.toExamNotebook(): ExamNotebook {
     val templates = getJSONArray("templates").objects().map(JSONObject::toExamTemplate)
-    check(templates.all { it.id !in builtInExamTemplates.map(ExamTemplate::id) })
+    check(templates.all { it.id !in allBuiltInExamTemplates.map(ExamTemplate::id) })
     val results = getJSONArray("results").objects().map(JSONObject::toExamResult)
     check(templates.distinctBy(ExamTemplate::id).size == templates.size)
     check(results.distinctBy(ExamResult::id).size == results.size)
-    val knownTemplates = (builtInExamTemplates + templates).associateBy(ExamTemplate::id)
+    val knownTemplates = (allBuiltInExamTemplates + templates).associateBy(ExamTemplate::id)
     check(results.all { knownTemplates[it.template.id] == it.template })
     return ExamNotebook(templates, results)
 }

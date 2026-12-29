@@ -181,5 +181,6 @@ fun BackupScreen(model: BackupModel) {
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             ) { Text(message, Modifier.padding(16.dp)) }
         }
+        OpenSourceLicenses()
     }
 }

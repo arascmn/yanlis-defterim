@@ -29,6 +29,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -69,6 +71,7 @@ internal fun ExamResultForm(
     }
     val errors = answers.zip(template.sections).map { (counts, section) -> !counts.fits(section) }
     val automaticScore = template.calculateScore(answers)
+    val hasCounts = correct.any(String::isNotEmpty) || wrong.any(String::isNotEmpty)
     val date = LocalDate.ofEpochDay(day)
     ExamFormPanel(if (existing == null) "Deneme sonucu ekle" else "Deneme sonucunu düzenle", busy, onClose) {
         Text(template.name, style = MaterialTheme.typography.titleMedium)
@@ -104,7 +107,7 @@ internal fun ExamResultForm(
             if (automaticScore != null) {
                 Text(automaticScore.text, style = MaterialTheme.typography.titleMedium)
             } else {
-                Text(tytScoreMinimum)
+                Text(template.yksTrack()?.unavailableScoreMessage ?: "Puan için soru sayılarını kontrol et.")
             }
         }
         Text(template.scoreExplanation, style = MaterialTheme.typography.bodySmall)
@@ -127,7 +130,7 @@ internal fun ExamResultForm(
         }
         if (error != null) Text(error, color = MaterialTheme.colorScheme.error)
         Button(
-            enabled = !busy && !invalidScore && errors.none { it },
+            enabled = !busy && !invalidScore && errors.none { it } && (hasCounts || score != null),
             onClick = {
                 onSave(ExamResult(existing?.id ?: newBackupKey(), template, title.trim().ifBlank { template.name }, day, answers, score))
             },
@@ -199,10 +202,11 @@ internal fun ExamTemplateForm(
 }
 
 @Composable
-private fun ExamFormPanel(
+internal fun ExamFormPanel(
     title: String,
     busy: Boolean,
     onClose: () -> Unit,
+    closeLabel: String = "Vazgeç",
     content: @Composable () -> Unit,
 ) {
     Dialog(
@@ -216,7 +220,7 @@ private fun ExamFormPanel(
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text(title, style = MaterialTheme.typography.headlineSmall)
-                    TextButton(onClick = onClose, enabled = !busy) { Text("Vazgeç") }
+                    TextButton(onClick = onClose, enabled = !busy) { Text(closeLabel) }
                     content()
                 }
             }
@@ -225,13 +229,14 @@ private fun ExamFormPanel(
 }
 
 @Composable
-private fun CountField(
+internal fun CountField(
     value: String,
     onChange: (String) -> Unit,
     label: String,
     enabled: Boolean,
     modifier: Modifier,
     invalid: Boolean = false,
+    accessibilityLabel: String? = null,
 ) {
     OutlinedTextField(
         value,
@@ -241,6 +246,8 @@ private fun CountField(
         isError = invalid,
         enabled = enabled,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-        modifier = modifier,
+        modifier = if (accessibilityLabel == null) modifier else modifier.semantics {
+            contentDescription = accessibilityLabel
+        },
     )
 }

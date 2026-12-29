@@ -49,6 +49,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
     }
 
     var selected by rememberSaveable { mutableStateOf("lgs") }
+    var showYks by rememberSaveable { mutableStateOf(false) }
     var showAverages by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var form by rememberSaveable { mutableStateOf<String?>(null) }
@@ -57,7 +58,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
     var busy by remember { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-    val templates = builtInExamTemplates + data.templates
+    val templates = allBuiltInExamTemplates + data.templates
     val template = templates.firstOrNull { it.id == selected } ?: builtInExamTemplates.first()
     val series = remember(data.results, template) { examSeries(data.results, template) }
     val averages = remember(template, series) { examSectionAverages(template, series) }
@@ -121,13 +122,17 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                                     error = null
                                     form = "new"
                                 }, enabled = !busy) { Text("Sonuç ekle") }
+                                OutlinedButton(onClick = {
+                                    error = null
+                                    showYks = true
+                                }, enabled = !busy) { Text("YKS puanı hesapla") }
                                 TextButton(onClick = {
                                     error = null
                                     form = "template"
                                 }, enabled = !busy) { Text("Özel şablon oluştur") }
                             }
                         }
-                        if (form == null && error != null) {
+                        if (form == null && !showYks && error != null) {
                             Text(requireNotNull(error), color = MaterialTheme.colorScheme.error)
                         }
                     }
@@ -188,6 +193,27 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                         )
                     }
                 }
+            }
+        }
+    }
+    if (showYks) {
+        val latestTyt = remember(data.results) { examSeries(data.results, builtInExamTemplates.first { it.id == "tyt" }).lastOrNull() }
+        val latestYdt = remember(data.results) { examSeries(data.results, builtInExamTemplates.first { it.id == "ydt" }).lastOrNull() }
+        val track = template.yksTrack() ?: when (template.id) {
+            "ayt-say" -> YksTrack.SAY
+            "ayt-ea" -> YksTrack.EA
+            "ayt-soz" -> YksTrack.SOZ
+            "ydt" -> YksTrack.DIL
+            else -> YksTrack.TYT
+        }
+        YksCalculator(latestTyt, latestYdt, track, today, busy, error, onClose = {
+            error = null
+            showYks = false
+        }) { result ->
+            change {
+                store.save(result)
+                selected = result.template.id
+                showYks = false
             }
         }
     }
