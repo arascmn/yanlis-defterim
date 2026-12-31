@@ -71,7 +71,7 @@ fun RewardProgressCard(saves: Long, onOpen: (() -> Unit)? = null, credits: Long 
         shape = MaterialTheme.shapes.large,
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Text("Görünüm ödülleri", style = MaterialTheme.typography.titleMedium)
+            Text("Görünüm ödülleri", style = MaterialTheme.typography.titleLarge)
             if (next == null) {
                 Text("Kayıt ödülleri açıldı.", style = MaterialTheme.typography.bodyMedium)
             } else {

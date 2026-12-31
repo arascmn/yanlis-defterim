@@ -1,6 +1,7 @@
 package tr.yanlisdefterim
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,7 +17,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material3.Card
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.log10
@@ -61,10 +68,26 @@ internal fun examNetTicks(values: List<Double>): List<Double> {
     return (floor(min / step).toInt()..ceil(max / step).toInt()).map { it * step }
 }
 
+internal fun chartChange(previous: ExamChartPoint, current: ExamChartPoint, bars: Boolean): String {
+    if (bars && previous.result.displayScore?.kind != current.result.displayScore?.kind) {
+        return "Puan türleri farklı olduğu için karşılaştırılmadı."
+    }
+    val difference = current.value - previous.value
+    val unit = if (bars) "puan" else "net"
+    val baseline = previous.date.format(chartDateFormat)
+    val direction = when {
+        abs(difference) < 0.005 -> "değişmedi"
+        difference > 0 -> "${formatNet(difference)} $unit arttı"
+        else -> "${formatNet(-difference)} $unit azaldı"
+    }
+    return "$baseline · ${formatNet(previous.value)} $unit\nÖnceki denemeye göre $direction."
+}
+
 @Composable
 internal fun ExamChart(title: String, points: List<ExamChartPoint>, bars: Boolean = false) {
     var selection by rememberSaveable { mutableStateOf<String?>(null) }
-    val selected = points.firstOrNull { it.result.id == selection } ?: points.lastOrNull()
+    val selectedIndex = points.indexOfFirst { it.result.id == selection }.takeIf { it >= 0 } ?: points.lastIndex
+    val selected = points.getOrNull(selectedIndex)
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
@@ -74,6 +97,31 @@ internal fun ExamChart(title: String, points: List<ExamChartPoint>, bars: Boolea
                 Text(selected.description, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                     style = MaterialTheme.typography.bodySmall)
                 ExamPlot(points, selected, bars) { selection = it.result.id }
+                if (points.size > 1) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            enabled = selectedIndex > 0,
+                            onClick = { selection = points[selectedIndex - 1].result.id },
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Önceki deneme")
+                        }
+                        Text("${selectedIndex + 1} / ${points.size}", Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            style = MaterialTheme.typography.labelLarge)
+                        IconButton(
+                            enabled = selectedIndex < points.lastIndex,
+                            onClick = { selection = points[selectedIndex + 1].result.id },
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Sonraki deneme")
+                        }
+                    }
+                    val previous = points.getOrNull(selectedIndex - 1)
+                    Text(
+                        if (previous == null) "Grafikteki ilk deneme." else chartChange(previous, selected, bars),
+                        Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                }
             }
         }
     }
@@ -112,7 +160,9 @@ private fun ExamPlot(
             val scroll = rememberScrollState()
             val slot = maxOf(maxWidth / points.size, 68.dp * maxOf(1f, density.fontScale))
             val plotWidth = slot * points.size
-            LaunchedEffect(scroll) { scroll.scrollTo(Int.MAX_VALUE) }
+            val selectionCenter = slot * (points.indexOf(selected) + 0.5f)
+            val target = with(density) { (selectionCenter - maxWidth / 2).roundToPx() }
+            LaunchedEffect(scroll, target) { scroll.scrollTo(target.coerceAtLeast(0)) }
             Box(Modifier.horizontalScroll(scroll).width(plotWidth).height(plotHeight + dateHeight)) {
                 Canvas(Modifier.fillMaxWidth().height(plotHeight)) {
                     fun y(value: Double) = top.toPx() + gridHeight.toPx() * fraction(value)
@@ -125,9 +175,9 @@ private fun ExamPlot(
                     if (bars) {
                         val width = minOf(step * .55f, 44.dp.toPx())
                         centers.forEachIndexed { index, center ->
-                            val color = if (points[index] == selected) primary else primary.copy(alpha = .65f)
-                            drawRect(color, Offset(center.x - width / 2, center.y),
-                                Size(width, y(0.0) - center.y))
+                            val color = if (points[index] == selected) primary else primary.copy(alpha = .5f)
+                            drawRoundRect(color, Offset(center.x - width / 2, center.y),
+                                Size(width, y(0.0) - center.y), androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()))
                         }
                     } else {
                         centers.zipWithNext().forEach { (start, end) -> drawLine(primary, start, end, 2.dp.toPx()) }
@@ -141,12 +191,14 @@ private fun ExamPlot(
                         Box(Modifier.width(slot).height(plotHeight + dateHeight)
                             .selectable(selected = point == selected, onClick = { onSelect(point) })
                             .semantics { contentDescription = point.description }) {
-                            if (bars) {
-                                Box(Modifier.align(Alignment.TopCenter)
-                                    .offset(y = top + gridHeight * fraction(point.value) - labelHeight),
-                                    contentAlignment = Alignment.Center) {
-                                    Text(formatNet(point.value), Modifier.clearAndSetSemantics {}, style = labelStyle)
-                                }
+                            val gap = if (bars) 0.dp else 7.dp
+                            Box(Modifier.align(Alignment.TopCenter)
+                                .offset(y = top + gridHeight * fraction(point.value) - labelHeight - gap)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center) {
+                                Text(formatNet(point.value), Modifier.clearAndSetSemantics {},
+                                    color = if (point == selected) primary else MaterialTheme.colorScheme.onSurface,
+                                    style = labelStyle, maxLines = 1, softWrap = false)
                             }
                             Box(Modifier.align(Alignment.BottomCenter).height(dateHeight),
                                 contentAlignment = Alignment.Center) {

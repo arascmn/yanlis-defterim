@@ -31,6 +31,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -40,7 +41,19 @@ import kotlinx.coroutines.launch
 import java.time.LocalDate
 
 @Composable
-internal fun ExamScreen(store: ExamStore, today: Long) {
+internal fun ExamScreen(
+    store: ExamStore,
+    today: Long,
+    entries: List<Question>?,
+    reviews: List<ReviewEvent>,
+    busyReview: Boolean,
+    reviewError: String?,
+    resume: (() -> Unit)?,
+    practice: (List<Question>) -> Unit,
+    edit: (Long) -> Unit,
+    hasDraft: Boolean,
+    add: (Subject?, String) -> Unit,
+) {
     val notebook by store.notebook.collectAsStateWithLifecycle(initialValue = null)
     val data = notebook
     if (data == null) {
@@ -48,7 +61,12 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
         return
     }
 
-    var selected by rememberSaveable { mutableStateOf("lgs") }
+    val preferences = LocalContext.current.getSharedPreferences("exam-view", 0)
+    var selected by rememberSaveable { mutableStateOf(preferences.getString("template", "lgs") ?: "lgs") }
+    fun select(id: String) {
+        selected = id
+        preferences.edit().putString("template", id).apply()
+    }
     var showYks by rememberSaveable { mutableStateOf(false) }
     var showAverages by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
@@ -101,11 +119,14 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ExamHeading(if (showAverages) "Deneme şablonu" else "Deneme sonuçları")
                         Box {
-                            OutlinedButton(onClick = { menuOpen = true }) { Text(template.name) }
+                            OutlinedButton(onClick = { menuOpen = true }) {
+                                Text(template.name, Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                                MenuChevron()
+                            }
                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                 templates.forEach { item ->
                                     DropdownMenuItem(text = { Text(item.name) }, onClick = {
-                                        selected = item.id
+                                        select(item.id)
                                         menuOpen = false
                                     })
                                 }
@@ -142,6 +163,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                         item { EmptyPanel("Ders ortalaması yok", "Seçili şablona bir deneme sonucu ekle.") }
                     } else {
                         item { Text("${series.size} deneme", style = MaterialTheme.typography.bodyMedium) }
+                        if (series.size >= 2) item { ExamComparison(series) }
                         items(averages, key = ExamSectionAverage::name) { average ->
                             ListItem(
                                 headlineContent = { Text(average.name) },
@@ -156,15 +178,26 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
                     }
                 } else {
                     item {
-                        Card(Modifier.fillMaxWidth()) {
+                        Card(
+                            Modifier.fillMaxWidth(),
+                            colors = androidx.compose.material3.CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            ),
+                        ) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                ExamHeading("Otomatik özet")
+                                ExamHeading(series.last().name)
                                 Text(insight.headline, style = MaterialTheme.typography.titleMedium)
                                 Text(insight.detail)
                                 Text(insight.nextStep)
-                                Text("Bu özet telefonundaki deneme sonuçlarından oluşturulur.",
-                                    style = MaterialTheme.typography.bodySmall)
                             }
+                        }
+                    }
+                    val latest = series.last()
+                    if (entries != null && latest.wrong + latest.blank > 0) {
+                        item("practice:${latest.id}") {
+                            ExamPracticePanel(latest, today, entries, reviews, busyReview, reviewError,
+                                resume, practice, edit, hasDraft, add)
                         }
                     }
                     item("net:${template.id}") {
@@ -212,7 +245,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
         }) { result ->
             change {
                 store.save(result)
-                selected = result.template.id
+                select(result.template.id)
                 showYks = false
             }
         }
@@ -221,7 +254,7 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
         ExamTemplateForm(busy, error, onClose = { form = null }) { created ->
             change {
                 store.addTemplate(created)
-                selected = created.id
+                select(created.id)
                 form = null
             }
         }
@@ -296,5 +329,83 @@ internal fun ExamScreen(store: ExamStore, today: Long) {
 
 @Composable
 private fun ExamHeading(title: String) {
-    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+}
+
+@Composable
+internal fun ExamPracticePanel(
+    latest: ExamResult,
+    today: Long,
+    entries: List<Question>,
+    reviews: List<ReviewEvent>,
+    busy: Boolean,
+    error: String?,
+    resume: (() -> Unit)?,
+    practice: (List<Question>) -> Unit,
+    edit: (Long) -> Unit,
+    hasDraft: Boolean,
+    add: (Subject?, String) -> Unit,
+) {
+    val sections = remember(latest) { latest.focusSections() }
+    if (sections.isEmpty()) return
+    var choice by rememberSaveable(latest) { mutableStateOf("") }
+    var expanded by remember { mutableStateOf(false) }
+    val focus = sections.firstOrNull { it.section.name == choice } ?: sections.first()
+    val misses = remember(reviews, today) { summarizeStudyReviews(reviews, today).unresolvedMisses }
+    val plan = remember(focus, latest, entries, misses, today) {
+        examPractice(focus, latest.name, entries, misses, today)
+    }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ExamHeading("Defterden çalış")
+            if (sections.size == 1) {
+                Text(focus.section.name, style = MaterialTheme.typography.titleMedium)
+            } else {
+                Box {
+                    OutlinedButton(onClick = { expanded = true }) {
+                        Text(focus.section.name, Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                        MenuChevron()
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        sections.forEach { option ->
+                            DropdownMenuItem(text = {
+                                Text("${option.section.name} · ${option.wrong} yanlış, ${option.blank} boş")
+                            }, onClick = {
+                                choice = option.section.name
+                                expanded = false
+                            })
+                        }
+                    }
+                }
+            }
+            Text("${focus.wrong} yanlış · ${focus.blank} boş", style = MaterialTheme.typography.bodyMedium)
+            when {
+                resume != null -> {
+                    Text("Devam eden bir oturumun var. Prova için önce o oturumu bitir.")
+                    Button(onClick = resume, enabled = !busy) { Text("Oturuma devam et") }
+                }
+                plan.cards.isNotEmpty() -> {
+                    Text("Prova tekrar tarihlerini değiştirmez.", style = MaterialTheme.typography.bodyMedium)
+                    Button(onClick = { practice(plan.cards) }, enabled = !busy) {
+                        Text("${plan.cards.size} kartla prova yap")
+                    }
+                }
+                plan.pending == null -> Text("Bu bölümle eşleşen kart yok. İlk sorunu ekleyebilirsin.")
+            }
+            plan.pending?.let { card ->
+                OutlinedButton(onClick = { edit(card.id) }, enabled = !busy) {
+                    Text("Cevap ekle · ${card.title}")
+                }
+            }
+            if (hasDraft) {
+                Text("Kaydedilmemiş bir soru var.", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = {
+                if (hasDraft) add(null, "") else add(focus.subject, latest.name)
+            }, enabled = !busy) {
+                Text(if (hasDraft) "Taslağa dön" else "Bu denemeden soru ekle")
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }
 }

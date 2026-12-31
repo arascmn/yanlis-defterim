@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.dp
 
 private val licenseDocuments = linkedMapOf(
     "Üçüncü taraf bildirimleri" to "THIRD-PARTY-NOTICES.txt",
+    "Public Sans · SIL Open Font License" to "Public-Sans-OFL.txt",
     "Apache License 2.0" to "Apache-2.0.txt",
     "Java desugaring · GPL ve Classpath istisnası" to "desugar-jdk-libs-LICENSE.txt",
     "Java desugaring · Ek lisans bilgileri" to "desugar-jdk-libs-ADDITIONAL-LICENSE-INFO.txt",

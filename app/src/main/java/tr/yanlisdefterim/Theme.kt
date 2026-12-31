@@ -1,6 +1,15 @@
 package tr.yanlisdefterim
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -8,51 +17,51 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val notebookLight = lightColorScheme(
-    primary = Color(0xFF414D98),
+    primary = Color(0xFF3049AB),
     onPrimary = Color.White,
-    primaryContainer = Color(0xFFE0E2FF),
-    onPrimaryContainer = Color(0xFF1C2768),
-    secondary = Color(0xFF585C76),
-    secondaryContainer = Color(0xFFE2E3F9),
-    onSecondaryContainer = Color(0xFF242940),
-    tertiary = Color(0xFF765632),
-    tertiaryContainer = Color(0xFFFFE5C7),
-    onTertiaryContainer = Color(0xFF3E2B16),
-    background = Color(0xFFFBF8F1),
-    onBackground = Color(0xFF211F24),
-    surface = Color(0xFFFBF8F1),
-    onSurface = Color(0xFF211F24),
-    surfaceVariant = Color(0xFFE6E1E8),
-    onSurfaceVariant = Color(0xFF4C4957),
-    surfaceContainer = Color(0xFFF1EEE8),
-    surfaceContainerLow = Color(0xFFF6F2EB),
-    surfaceContainerLowest = Color(0xFFFFFDF8),
-    surfaceContainerHigh = Color(0xFFECE8E1),
-    outline = Color(0xFF787583),
-    outlineVariant = Color(0xFFCDC6D0),
+    primaryContainer = Color(0xFFDDE6FF),
+    onPrimaryContainer = Color(0xFF172E73),
+    secondary = Color(0xFF46587D),
+    secondaryContainer = Color(0xFFE4EAF7),
+    onSecondaryContainer = Color(0xFF253968),
+    tertiary = Color(0xFF80531D),
+    tertiaryContainer = Color(0xFFFFEAC2),
+    onTertiaryContainer = Color(0xFF54360B),
+    background = Color(0xFFF7F6F2),
+    onBackground = Color(0xFF18233B),
+    surface = Color(0xFFF7F6F2),
+    onSurface = Color(0xFF18233B),
+    surfaceVariant = Color(0xFFE9ECF1),
+    onSurfaceVariant = Color(0xFF49566C),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFFFFFF),
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFECEEF3),
+    outline = Color(0xFF68758C),
+    outlineVariant = Color(0xFFD6DBE4),
 )
 
 private val notebookDark = darkColorScheme(
-    primary = Color(0xFFBAC2FF),
+    primary = Color(0xFFB4C7FF),
     onPrimary = Color(0xFF242F73),
-    primaryContainer = Color(0xFF384487),
-    onPrimaryContainer = Color(0xFFE0E2FF),
+    primaryContainer = Color(0xFF273F79),
+    onPrimaryContainer = Color(0xFFDDE6FF),
     secondary = Color(0xFFC0C3DC),
     secondaryContainer = Color(0xFF40445A),
-    onSecondaryContainer = Color(0xFFE2E3F9),
+    onSecondaryContainer = Color(0xFFE4EAF7),
     tertiary = Color(0xFFE8BD8D),
     tertiaryContainer = Color(0xFF5D4224),
-    onTertiaryContainer = Color(0xFFFFE5C7),
-    background = Color(0xFF17161B),
-    onBackground = Color(0xFFE9E3E7),
-    surface = Color(0xFF17161B),
-    onSurface = Color(0xFFE9E3E7),
+    onTertiaryContainer = Color(0xFFFFEAC2),
+    background = Color(0xFF101625),
+    onBackground = Color(0xFFEDF1FF),
+    surface = Color(0xFF101625),
+    onSurface = Color(0xFFEDF1FF),
     surfaceVariant = Color(0xFF474451),
     onSurfaceVariant = Color(0xFFCBC5D1),
-    surfaceContainer = Color(0xFF24232A),
-    surfaceContainerLow = Color(0xFF1E1D24),
+    surfaceContainer = Color(0xFF1D273C),
+    surfaceContainerLow = Color(0xFF192337),
     surfaceContainerLowest = Color(0xFF121116),
-    surfaceContainerHigh = Color(0xFF2D2C34),
+    surfaceContainerHigh = Color(0xFF28344F),
     outline = Color(0xFF9691A0),
     outlineVariant = Color(0xFF474451),
 )
@@ -106,7 +115,57 @@ fun notebookColors(theme: Reward?, dark: Boolean) = when (theme) {
     else -> if (dark) notebookDark else notebookLight
 }
 
+private val publicSans = FontFamily(
+    Font(R.font.public_sans_regular),
+    Font(R.font.public_sans_semibold, FontWeight.SemiBold),
+    Font(R.font.public_sans_bold, FontWeight.Bold),
+)
+
+private fun type(size: Int, height: Int, weight: FontWeight = FontWeight.Normal) = TextStyle(
+    fontFamily = publicSans,
+    fontWeight = weight,
+    fontSize = size.sp,
+    lineHeight = height.sp,
+    letterSpacing = if (size >= 22) (-0.55).sp else 0.sp,
+)
+
+private val notebookType = Typography(
+    displayLarge = type(54, 62, FontWeight.Bold),
+    displayMedium = type(44, 52, FontWeight.Bold),
+    displaySmall = type(36, 44, FontWeight.Bold),
+    headlineLarge = type(32, 40, FontWeight.Bold),
+    headlineMedium = type(27, 34, FontWeight.Bold),
+    headlineSmall = type(23, 30, FontWeight.Bold),
+    titleLarge = type(21, 28, FontWeight.Bold),
+    titleMedium = type(17, 23, FontWeight.SemiBold),
+    titleSmall = type(15, 21, FontWeight.SemiBold),
+    bodyLarge = type(16, 24),
+    bodyMedium = type(14, 21),
+    bodySmall = type(13, 18),
+    labelLarge = type(14, 20, FontWeight.SemiBold),
+    labelMedium = type(12, 17, FontWeight.SemiBold),
+    labelSmall = type(11, 16, FontWeight.SemiBold),
+)
+
+private val notebookShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(14.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(24.dp),
+)
+
 @Composable
 fun NotebookTheme(theme: Reward? = null, content: @Composable () -> Unit) {
-    MaterialTheme(colorScheme = notebookColors(theme, isSystemInDarkTheme()), content = content)
+    val palette = notebookColors(theme, isSystemInDarkTheme())
+    MaterialTheme(
+        colorScheme = palette.copy(
+            secondaryContainer = palette.primaryContainer,
+            onSecondaryContainer = palette.onPrimaryContainer,
+            surfaceContainerHighest = palette.surfaceContainerLow,
+        ),
+        shapes = notebookShapes,
+        typography = notebookType,
+        content = content,
+    )
 }

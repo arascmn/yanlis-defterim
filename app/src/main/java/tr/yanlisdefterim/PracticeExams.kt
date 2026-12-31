@@ -120,17 +120,13 @@ internal fun summarizeExams(series: List<ExamResult>): ExamInsight? {
         delta > 0 -> "Netin önceki denemeye göre ${formatNet(delta)} arttı."
         else -> "Netin önceki denemeye göre ${formatNet(-delta)} düştü."
     }
-    val hardest = latest.template.sections.zip(latest.answers)
-        .filter { (_, answers) -> answers.wrong > 0 }
-        .maxWithOrNull(compareBy<Pair<ExamSection, ExamAnswers>> { (section, answers) ->
-            answers.wrong.toDouble() / section.questions
-        }.thenBy { it.second.wrong })
+    val hardest = latest.focusSections().firstOrNull()
     val nextStep = when {
-        hardest != null -> {
-            val (section, counts) = hardest
-            "Önce ${section.name} yanlışlarına dön. Bu bölümde ${section.questions} sorunun ${counts.wrong} tanesi yanlış."
+        hardest != null && hardest.wrong > 0 -> {
+            val (section, wrong) = hardest
+            "Önce ${section.name} yanlışlarına dön. Bu bölümde ${section.questions} sorunun $wrong tanesi yanlış."
         }
-        latest.blank > 0 -> "Yanlışın yok. Süre ayırıp boş bıraktığın sorulardan başlayabilirsin."
+        hardest != null -> "Yanlışın yok. ${hardest.section.name} bölümündeki ${hardest.blank} boş sorudan başlayabilirsin."
         else -> "Tüm soruları doğru cevapladın. Sonraki denemede farklı soru tiplerini dene."
     }
     return ExamInsight(headline, "${latest.correct} doğru · ${latest.wrong} yanlış · ${latest.blank} boş", nextStep)

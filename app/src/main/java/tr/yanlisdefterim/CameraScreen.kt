@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -43,6 +44,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -53,7 +55,13 @@ import java.io.File
 import java.io.IOException
 
 @Composable
-fun CameraScreen(photos: QuestionPhotos, feedback: String?, onClose: () -> Unit, onCaptured: (String) -> Unit) {
+fun CameraScreen(
+    photos: QuestionPhotos,
+    feedback: String?,
+    onClose: () -> Unit,
+    subject: String = "",
+    onCaptured: (String) -> Unit,
+) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val acceptCapture by rememberUpdatedState(onCaptured)
@@ -96,13 +104,27 @@ fun CameraScreen(photos: QuestionPhotos, feedback: String?, onClose: () -> Unit,
             }
         }
 
-        Surface(color = Color(0xFF1B1D2A), contentColor = Color.White) {
+        Surface(color = Color(0xFF101625), contentColor = Color.White) {
             Column(Modifier.fillMaxSize().systemBarsPadding()) {
-                FilledTonalIconButton(
-                    onClick = close,
-                    enabled = !saving,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp).size(48.dp),
-                ) { Icon(Icons.Default.Close, contentDescription = "Kamerayı kapat") }
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    FilledTonalIconButton(
+                        onClick = close,
+                        enabled = !saving,
+                        modifier = Modifier.size(48.dp),
+                    ) { Icon(Icons.Default.Close, contentDescription = "Kamerayı kapat") }
+                    if (subject.isNotBlank()) {
+                        Text(
+                            Subject.labelFor(subject),
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
 
                 Box(
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 16.dp),
@@ -157,8 +179,11 @@ fun CameraScreen(photos: QuestionPhotos, feedback: String?, onClose: () -> Unit,
                                     })
                                 }
                             },
-                            modifier = Modifier.heightIn(min = 56.dp),
-                        ) { Text(if (saving) "Çekiliyor" else "Fotoğraf çek") }
+                            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        ) {
+                            CameraGlyph()
+                            Text(if (saving) "Çekiliyor" else "Fotoğraf çek")
+                        }
                     }
                 }
             }

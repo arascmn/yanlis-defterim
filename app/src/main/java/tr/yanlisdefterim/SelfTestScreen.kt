@@ -219,7 +219,7 @@ internal fun SelfTestScreen(
             Modifier.fillMaxSize().imePadding().verticalScroll(rememberScrollState()).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("Soru ${active.position + 1} / ${active.items.size}", style = MaterialTheme.typography.titleLarge)
+            Text("Soru ${active.position + 1} / ${active.items.size}", style = MaterialTheme.typography.headlineSmall)
             LinearProgressIndicator(
                 progress = { (active.position + 1).toFloat() / active.items.size },
                 modifier = Modifier.fillMaxWidth(),

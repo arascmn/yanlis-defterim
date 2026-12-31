@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -42,10 +43,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.core.content.ContextCompat
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -56,10 +60,11 @@ data class EditorOptions(
     val initialSubject: String = "",
     val captureFeedback: String? = null,
     val nextPendingId: Long? = null,
+    val initialSource: String = "",
 )
 
 sealed interface EditorContinuation {
-    data class Camera(val subject: String) : EditorContinuation
+    data class Camera(val subject: String, val source: String = "") : EditorContinuation
     data class Pending(val id: Long) : EditorContinuation
 }
 
@@ -110,7 +115,8 @@ private fun QuestionEditor(
     var prompt by rememberSaveable { mutableStateOf((existing?.prompt ?: recovered?.prompt).orEmpty()) }
     var correctAnswer by rememberSaveable { mutableStateOf((existing?.correctAnswer ?: recovered?.correctAnswer).orEmpty()) }
     var originalAnswer by rememberSaveable { mutableStateOf((existing?.originalAnswer ?: recovered?.originalAnswer).orEmpty()) }
-    var source by rememberSaveable { mutableStateOf((existing?.source ?: recovered?.source).orEmpty()) }
+    val startingSource = existing?.source ?: if (recovered == null) options.initialSource else ""
+    var source by rememberSaveable { mutableStateOf(recovered?.source ?: startingSource) }
     var reason by rememberSaveable { mutableStateOf((existing?.reason ?: recovered?.reason).orEmpty()) }
     var hint by rememberSaveable { mutableStateOf((existing?.hint ?: recovered?.hint).orEmpty()) }
     var explanation by rememberSaveable { mutableStateOf((existing?.explanation ?: recovered?.explanation).orEmpty()) }
@@ -124,10 +130,11 @@ private fun QuestionEditor(
     var photoEditFailed by remember { mutableStateOf(false) }
     var showSubjects by remember { mutableStateOf(false) }
     var attempted by rememberSaveable { mutableStateOf(false) }
-    var showTopic by rememberSaveable { mutableStateOf(existing?.topic?.isNotBlank() == true) }
+    var showTopic by rememberSaveable { mutableStateOf(topic.isNotBlank()) }
     var actionError by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
+    var confirmRemovePhoto by rememberSaveable { mutableStateOf(false) }
     var showNotes by rememberSaveable {
         mutableStateOf(listOf(originalAnswer, source, reason, hint, explanation, nextStep, mistakeType).any(String::isNotBlank))
     }
@@ -142,7 +149,7 @@ private fun QuestionEditor(
     val finishingAnswer = existing?.hasAnswer == false
     val dirty = subject != startingSubject || topic != existing?.topic.orEmpty() ||
         prompt != existing?.prompt.orEmpty() || correctAnswer != existing?.correctAnswer.orEmpty() ||
-        originalAnswer != existing?.originalAnswer.orEmpty() || source != existing?.source.orEmpty() ||
+        originalAnswer != existing?.originalAnswer.orEmpty() || source != startingSource ||
         reason != existing?.reason.orEmpty() || keepPhoto != (existing?.photoName != null) ||
         stagedPhoto != null || hint != existing?.hint.orEmpty() || explanation != existing?.explanation.orEmpty() ||
         nextStep != existing?.nextStep.orEmpty() || mistakeType != existing?.mistakeType.orEmpty()
@@ -201,7 +208,7 @@ private fun QuestionEditor(
     }
 
     if (cameraOpen) {
-        CameraScreen(notebook.photos, feedback = captureFeedback, onClose = {
+        CameraScreen(notebook.photos, subject = subject, feedback = captureFeedback, onClose = {
             cameraOpen = false
             captureFeedback = null
         }) { name ->
@@ -214,14 +221,8 @@ private fun QuestionEditor(
         }
     }
 
-    val suggestions = remember(entries, subject, topic) {
-        entries.asSequence()
-            .filter { it.subject == subject }
-            .map(Question::topic)
-            .filter { it.isNotBlank() && searchKey(it) != searchKey(topic) && searchKey(topic) in searchKey(it) }
-            .distinctBy(::searchKey)
-            .take(5)
-            .toList()
+    val suggestions = remember(entries, subject, topic, showTopic) {
+        suggestedTopics(entries, subject, topic, limit = if (showTopic) 5 else 1)
     }
 
     Column(Modifier.fillMaxSize().imePadding()) {
@@ -234,7 +235,10 @@ private fun QuestionEditor(
                     onClick = { showSubjects = true },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text(if (subject.isBlank()) "Ders seç" else Subject.labelFor(subject)) }
+                ) {
+                    Text(if (subject.isBlank()) "Ders seç" else Subject.labelFor(subject), Modifier.weight(1f))
+                    MenuChevron()
+                }
                 DropdownMenu(expanded = showSubjects, onDismissRequest = { showSubjects = false }) {
                     Subject.entries.forEach { item ->
                         DropdownMenuItem(text = { Text(item.label) }, onClick = {
@@ -252,17 +256,20 @@ private fun QuestionEditor(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Soru", style = MaterialTheme.typography.titleMedium)
+                    Text("Soru", style = MaterialTheme.typography.titleLarge)
                     if (photo != null) QuestionPhoto(photo)
                     if (finishingAnswer) {
-                        FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy, minLines = 2)
+                        AnswerField(correctAnswer, { correctAnswer = it }, "Doğru cevap", busy)
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(
                             onClick = ::requestCamera,
                             enabled = !busy,
                             modifier = Modifier.heightIn(min = 48.dp),
-                        ) { Text(if (photo == null) "Fotoğraf çek" else "Yeniden çek") }
+                        ) {
+                            CameraGlyph()
+                            Text(if (photo == null) "Fotoğraf çek" else "Yeniden çek")
+                        }
                         if (photo != null) {
                             TextButton(
                                 onClick = {
@@ -273,11 +280,7 @@ private fun QuestionEditor(
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text("Fotoğrafı düzenle") }
                             TextButton(
-                                onClick = {
-                                    stagedPhoto?.let(notebook.photos::discard)
-                                    stagedPhoto = null
-                                    keepPhoto = false
-                                },
+                                onClick = { confirmRemovePhoto = true },
                                 enabled = !busy,
                                 modifier = Modifier.heightIn(min = 48.dp),
                             ) { Text("Fotoğrafı kaldır") }
@@ -297,28 +300,32 @@ private fun QuestionEditor(
             }
 
             if (!finishingAnswer) {
-                FormField(correctAnswer, { correctAnswer = it }, "Doğru cevap (isteğe bağlı)", busy, minLines = 2)
+                AnswerField(correctAnswer, { correctAnswer = it }, "Doğru cevap (isteğe bağlı)", busy)
             }
             if (showTopic) {
                 FormField(topic, { topic = it }, "Konu (isteğe bağlı)", busy)
-                if (suggestions.isNotEmpty()) {
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        suggestions.forEach { suggestion ->
-                            AssistChip(
-                                onClick = { topic = suggestion },
-                                label = { Text(suggestion) },
-                                enabled = !busy,
-                                modifier = Modifier.heightIn(min = 48.dp),
-                            )
-                        }
+            }
+            if (!showTopic || suggestions.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (!showTopic) {
+                        TextButton(
+                            onClick = { showTopic = true },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) { Text("Konu ekle") }
+                    }
+                    suggestions.forEach { suggestion ->
+                        AssistChip(
+                            onClick = {
+                                topic = suggestion
+                                showTopic = true
+                            },
+                            label = { Text(suggestion, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                            enabled = !busy,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        )
                     }
                 }
-            } else {
-                TextButton(
-                    onClick = { showTopic = true },
-                    enabled = !busy,
-                    modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("Konu ekle") }
             }
             if (showNotes) {
                 FormField(originalAnswer, { originalAnswer = it }, "Önceki cevabın (isteğe bağlı)", busy)
@@ -408,7 +415,7 @@ private fun QuestionEditor(
 
         val continuation = when {
             existing == null && stagedPhoto != null && draft.validSubject && !needsPrompt ->
-                EditorContinuation.Camera(subject)
+                EditorContinuation.Camera(subject, source.takeIf { options.initialSource.isNotBlank() }.orEmpty())
             finishingAnswer && correctAnswer.isNotBlank() && options.nextPendingId != null ->
                 EditorContinuation.Pending(options.nextPendingId)
             else -> null
@@ -457,6 +464,24 @@ private fun QuestionEditor(
                 }
             }
         }
+    }
+    if (confirmRemovePhoto && photo != null) {
+        AlertDialog(
+            onDismissRequest = { confirmRemovePhoto = false },
+            title = { Text("Fotoğraf kaldırılsın mı?") },
+            text = { Text("Yazdığın bilgiler korunacak.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemovePhoto = false
+                    stagedPhoto?.let(notebook.photos::discard)
+                    stagedPhoto = null
+                    keepPhoto = false
+                }) { Text("Kaldır") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRemovePhoto = false }) { Text("Vazgeç") }
+            },
+        )
     }
     if (confirmDiscard) {
         val canKeep = existing == null && draft.hasDraftContent
@@ -514,6 +539,34 @@ private fun QuestionEditor(
         )
     }
 }
+
+@Composable
+private fun AnswerField(value: String, onChange: (String) -> Unit, label: String, busy: Boolean) {
+    val focus = LocalFocusManager.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        FormField(value, onChange, label, busy, minLines = 2)
+        if (value.isBlank() || value in answerChoices) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                answerChoices.forEach { choice ->
+                    FilterChip(
+                        selected = value == choice,
+                        onClick = {
+                            focus.clearFocus()
+                            onChange(if (value == choice) "" else choice)
+                        },
+                        label = { Text(choice) },
+                        enabled = !busy,
+                        modifier = Modifier.widthIn(min = 48.dp).heightIn(min = 48.dp).semantics {
+                            contentDescription = "Doğru cevap, $choice seçeneği"
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+private val answerChoices = listOf("A", "B", "C", "D", "E")
 
 @Composable
 private fun FormField(

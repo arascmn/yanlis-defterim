@@ -153,7 +153,7 @@ fun BackupScreen(model: BackupModel) {
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp),
     ) {
-        Text("Defter yedeği", style = MaterialTheme.typography.headlineSmall)
+        Text("Defter yedeği", style = MaterialTheme.typography.headlineMedium)
         Text(
             "Sorularını, fotoğraflarını, çalışma listelerini, denemelerini, tekrar ilerlemeni ve ödüllerini bir ZIP dosyasına kaydet.",
             style = MaterialTheme.typography.bodyLarge,

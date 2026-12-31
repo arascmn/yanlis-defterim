@@ -411,5 +411,5 @@ private fun Question.shareableNote(): String =
 
 @Composable
 private fun StudyHeading(title: String) {
-    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+    Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
 }

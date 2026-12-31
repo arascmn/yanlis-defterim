@@ -9,10 +9,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -37,11 +40,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -75,7 +80,7 @@ data class ReviewRun(
 fun ReviewChoices(dueCount: Int, unitLabel: String = "kart", enabled: Boolean = true, onStart: (Int) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(3, 5, 10).map { minOf(it, dueCount) }.distinct().forEach { count ->
-            OutlinedButton(
+            Button(
                 onClick = { onStart(count) },
                 enabled = enabled,
                 modifier = Modifier.heightIn(min = 48.dp),
@@ -130,7 +135,7 @@ fun ReviewScreen(
     val remaining = run?.takeUnless(ReviewRun::ended)?.remaining.orEmpty().mapNotNull(byId::get)
     val question = remaining.firstOrNull()
     if (question != null && run != null) {
-        key(question.id) {
+        key(question.id, question.prompt, question.photoName, question.correctAnswer) {
             Flashcard(
                 question = question,
                 current = run.reviewed + 1,
@@ -230,6 +235,20 @@ private fun ReviewQueue(
             if (run.fromCoach && onOpenCoach != null) {
                 OutlinedButton(onClick = onOpenCoach, enabled = !busy) { Text("Çalışma planına dön") }
             }
+            if (!run.practice && !run.fromCoach && !run.ended && run.remaining.isEmpty() && run.reviewed > 0) {
+                // The checkpoint and the refreshed due dates can reach Compose in either order.
+                val next = due.filterNot { it.id == run.lastRatedId || it.id in run.missed }
+                if (next.isNotEmpty()) {
+                    val count = minOf(next.size, run.reviewed.coerceAtMost(10))
+                    val scope = if (subject.isEmpty()) "Bugün" else Subject.labelFor(subject)
+                    Text("$scope · ${next.size} kart daha hazır", style = MaterialTheme.typography.titleMedium)
+                    Button(
+                        onClick = { onStart(next, count) },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    ) { Text("Sıradaki $count kartla devam et") }
+                }
+            }
             OutlinedButton(onClick = onReset, enabled = !busy) { Text("Yeni oturum") }
             TextButton(onClick = onExit) { Text("Bugün’e dön") }
         } else if (due.isEmpty()) {
@@ -245,8 +264,37 @@ private fun ReviewQueue(
                 } else null,
             )
         } else {
-            Text("${due.size} kart hazır", style = MaterialTheme.typography.headlineSmall)
-            ReviewChoices(due.size) { onStart(due, it) }
+            Surface(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${due.size} kart hazır", style = MaterialTheme.typography.headlineMedium)
+                    Text("Kaç kartla başlamak istersin?", style = MaterialTheme.typography.bodyMedium)
+                    ReviewChoices(due.size) { onStart(due, it) }
+                }
+            }
+            Text("Sıradaki konular", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    due.take(10).forEachIndexed { index, card ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text((index + 1).toString().padStart(2, '0'), color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.titleMedium)
+                            Column {
+                                Text(card.topic.ifBlank { Subject.labelFor(card.subject) },
+                                    style = MaterialTheme.typography.titleMedium)
+                                if (card.topic.isNotBlank()) {
+                                    Text(Subject.labelFor(card.subject), style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -340,13 +388,15 @@ private fun Flashcard(
     var nextStep by rememberSaveable(question.id) { mutableStateOf(question.nextStep) }
     var endDialog by rememberSaveable(question.id) { mutableStateOf(false) }
     var showHint by rememberSaveable(question.id) { mutableStateOf(false) }
+    var attempt by rememberSaveable { mutableStateOf("") }
+    val focus = LocalFocusManager.current
     val colors = MaterialTheme.colorScheme
     val scroll = rememberScrollState()
     LaunchedEffect(revealed) {
         if (revealed) scroll.scrollTo(0)
     }
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+    Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 20.dp)) {
         Column(
             Modifier.weight(1f).verticalScroll(scroll).padding(vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -366,8 +416,8 @@ private fun Flashcard(
                 modifier = Modifier.fillMaxWidth(),
             )
             Surface(
-                color = if (revealed) colors.tertiaryContainer else colors.primaryContainer,
-                contentColor = if (revealed) colors.onTertiaryContainer else colors.onPrimaryContainer,
+                color = if (revealed) colors.tertiaryContainer else colors.surfaceContainerLow,
+                contentColor = if (revealed) colors.onTertiaryContainer else colors.onSurface,
                 shape = MaterialTheme.shapes.extraLarge,
                 modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
             ) {
@@ -376,9 +426,11 @@ private fun Flashcard(
                         val line = if (revealed) colors.onTertiaryContainer else colors.onPrimaryContainer
                         CardPaper(cardDesign, line.copy(alpha = 0.12f), Modifier.matchParentSize())
                     }
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.fillMaxWidth().heightIn(min = 224.dp).padding(22.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)) {
                         Text(
                             if (revealed) "Arka yüz · Cevap" else "Ön yüz · Soru",
+                            color = if (revealed) colors.onTertiaryContainer else colors.primary,
                             style = MaterialTheme.typography.labelLarge,
                         )
                         if (revealed) {
@@ -388,6 +440,9 @@ private fun Flashcard(
                                 fontWeight = FontWeight.SemiBold,
                                 modifier = Modifier.semantics { heading() },
                             )
+                            if (attempt.isNotBlank()) {
+                                Text("Senin cevabın: ${attempt.trim()}", style = MaterialTheme.typography.bodyLarge)
+                            }
                             if (question.explanation.isNotBlank()) {
                                 Text("Çözüm notu", style = MaterialTheme.typography.titleSmall)
                                 Text(question.explanation, style = MaterialTheme.typography.bodyLarge)
@@ -420,6 +475,18 @@ private fun Flashcard(
                         }
                     }
                 }
+            }
+            if (!revealed) {
+                OutlinedTextField(
+                    value = attempt,
+                    onValueChange = { attempt = it.take(1000) },
+                    label = { Text("Cevabın (isteğe bağlı)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !busy,
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                )
             }
             if (revealed) TextButton(onClick = {
                 revealed = false
@@ -466,6 +533,7 @@ private fun Flashcard(
             } else {
                 Button(
                     onClick = {
+                        focus.clearFocus()
                         showHint = false
                         revealed = true
                     },

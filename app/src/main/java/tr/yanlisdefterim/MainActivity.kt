@@ -17,9 +17,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicText
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Refresh
@@ -29,6 +30,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -53,12 +55,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -112,11 +114,11 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class Tab(val route: String, val label: String, val icon: ImageVector) {
-    TODAY("today", "Bugün", Icons.Default.Home),
-    NOTEBOOK("notebook", "Defterim", Icons.AutoMirrored.Filled.List),
-    REVIEW("review", "Tekrar", Icons.Default.Refresh),
-    EXAMS("exams", "Deneme", Icons.AutoMirrored.Filled.List),
+private enum class Tab(val route: String, val label: String) {
+    TODAY("today", "Bugün"),
+    NOTEBOOK("notebook", "Defterim"),
+    REVIEW("review", "Tekrar"),
+    EXAMS("exams", "Deneme"),
 }
 
 private fun saveMessage(receipt: SaveReceipt?): String {
@@ -192,12 +194,15 @@ private fun NotebookApp(
         }
     }
 
-    val canResumeReview = reviewRun?.let { run ->
-        !run.ended && entries?.any { card ->
-            card.id in run.remaining && card.hasAnswer &&
-                (run.practice || card.isDue(currentDay.toEpochDay()))
-        } == true
-    } == true
+    val remainingCount = remember(entries, currentDay, reviewRun) {
+        if (reviewRun == null || reviewRun.ended) 0 else {
+            val ids = reviewRun.remaining.toSet()
+            entries.orEmpty().count { card ->
+                card.id in ids && card.hasAnswer && (reviewRun.practice || card.isDue(currentDay.toEpochDay()))
+            }
+        }
+    }
+    val canResumeReview = remainingCount > 0
     val openAppearance = { navigator.navigate("appearance") { launchSingleTop = true } }
     val openStudy = { navigator.navigate("study") { launchSingleTop = true } }
     fun showFeedback(receipt: SaveReceipt?) {
@@ -337,8 +342,27 @@ private fun NotebookApp(
                         NavigationBarItem(
                             selected = activeTab == tab,
                             onClick = { navigator.openTab(tab) },
-                            icon = { Icon(tab.icon, contentDescription = null) },
-                            label = { Text(tab.label) },
+                            icon = {
+                                when (tab) {
+                                    Tab.NOTEBOOK -> SectionIcon(chart = false)
+                                    Tab.EXAMS -> SectionIcon(chart = true)
+                                    Tab.TODAY -> Icon(Icons.Default.Home, contentDescription = null)
+                                    Tab.REVIEW -> Icon(Icons.Default.Refresh, contentDescription = null)
+                                }
+                            },
+                            colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+                                selectedIconColor = MaterialTheme.colorScheme.onPrimary,
+                                indicatorColor = MaterialTheme.colorScheme.primary,
+                                selectedTextColor = MaterialTheme.colorScheme.primary,
+                            ),
+                            label = {
+                                BasicText(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelMedium.copy(color = LocalContentColor.current),
+                                    maxLines = 1,
+                                    autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 12.sp),
+                                )
+                            },
                         )
                     }
                 }
@@ -347,6 +371,8 @@ private fun NotebookApp(
         floatingActionButton = {
             if (activeTab == Tab.NOTEBOOK && worksheetSelection == null) {
                 ExtendedFloatingActionButton(
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
                     text = { Text("Soru ekle", Modifier.clearAndSetSemantics { }) },
                     icon = { Icon(Icons.Default.Add, contentDescription = null) },
                     onClick = openEditor,
@@ -368,6 +394,12 @@ private fun NotebookApp(
                             startReview(dueQuestions(entries.orEmpty(), currentDay.toEpochDay()), length)
                         },
                         onPending = { navigator.navigate("pending") { launchSingleTop = true } },
+                        reviews = reviews,
+                        onRetry = { cards -> startReview(cards, cards.size, practice = true) },
+                        reviewBusy = reviewBusy,
+                        reviewError = reviewError,
+                        remaining = remainingCount,
+                        practice = reviewRun?.practice == true,
                         saves = saves,
                         credits = credits,
                         onAppearance = openAppearance,
@@ -487,7 +519,21 @@ private fun NotebookApp(
                 }
                 composable(Tab.EXAMS.route) {
                     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as NotebookApplication
-                    ExamScreen(app.exams, currentDay.toEpochDay())
+                    ExamScreen(
+                        app.exams, currentDay.toEpochDay(), entries, reviews,
+                        busyReview = reviewBusy,
+                        reviewError = reviewError,
+                        resume = if (canResumeReview) ({ navigator.openTab(Tab.REVIEW) }) else null,
+                        practice = { cards -> startReview(cards, cards.size, practice = true) },
+                        edit = { id -> navigator.navigate("editor/$id") { launchSingleTop = true } },
+                        hasDraft = notebook.photos.recoverDraft() != null,
+                        add = { subject, source ->
+                            val name = Uri.encode(" $source")
+                            navigator.navigate("editor/0?subject=${subject?.name.orEmpty()}&examSource=$name") {
+                                launchSingleTop = true
+                            }
+                        },
+                    )
                 }
                 composable("study") {
                     StudyScreen(
@@ -530,7 +576,7 @@ private fun NotebookApp(
                     AppearanceScreen(saves, appearance, settings, credits)
                 }
                 composable(
-                    "editor/{id}?camera={camera}&subject={subject}&saves={saves}&pending={pending}&pendingSubject={pendingSubject}&pendingQuery={pendingQuery}",
+                    "editor/{id}?camera={camera}&subject={subject}&saves={saves}&pending={pending}&pendingSubject={pendingSubject}&pendingQuery={pendingQuery}&examSource={examSource}",
                     arguments = listOf(
                         navArgument("id") { type = NavType.LongType },
                         navArgument("camera") {
@@ -553,6 +599,10 @@ private fun NotebookApp(
                             type = NavType.StringType
                             defaultValue = ""
                         },
+                        navArgument("examSource") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        },
                         navArgument("pendingQuery") {
                             type = NavType.StringType
                             defaultValue = ""
@@ -571,6 +621,7 @@ private fun NotebookApp(
                     val options = EditorOptions(
                         startWithCamera = args.getBoolean("camera"),
                         initialSubject = args.getString("subject").orEmpty(),
+                        initialSource = args.getString("examSource").orEmpty().trim(),
                         captureFeedback = args.getLong("saves").takeIf { it > 0 }?.let {
                             if (quiet) "Soru kaydedildi" else saveMessage(SaveReceipt(it))
                         },
@@ -581,7 +632,8 @@ private fun NotebookApp(
                         when (continuation) {
                             is EditorContinuation.Camera -> {
                                 val savedCount = receipt?.saves ?: 0
-                                navigator.navigate("editor/0?camera=true&subject=${continuation.subject}&saves=$savedCount")
+                                val name = Uri.encode(" ${continuation.source}")
+                                navigator.navigate("editor/0?camera=true&subject=${continuation.subject}&saves=$savedCount&examSource=$name")
                             }
                             is EditorContinuation.Pending -> openPending(continuation.id, pendingSubject, pendingQuery)
                             null -> showFeedback(receipt)

@@ -2,3 +2,4 @@
 
 # Preserve the upstream notice verbatim, including its line-end spaces.
 /app/src/main/assets/licenses/desugar-jdk-libs-ADDITIONAL-LICENSE-INFO.txt whitespace=-blank-at-eol
+/app/src/main/assets/licenses/Public-Sans-OFL.txt whitespace=-blank-at-eol

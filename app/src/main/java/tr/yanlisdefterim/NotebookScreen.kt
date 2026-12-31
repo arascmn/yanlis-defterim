@@ -41,6 +41,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -52,10 +53,6 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-
-private enum class Status(val label: String) {
-    ALL("Tümü"), INCOMPLETE("Cevap eksik"), WAITING("Bekliyor"), LEARNED("Öğrenildi")
-}
 
 @Composable
 internal fun NotebookScreen(
@@ -77,7 +74,14 @@ internal fun NotebookScreen(
     }
     var query by rememberSaveable { mutableStateOf("") }
     var subject by rememberSaveable { mutableStateOf("") }
-    var status by rememberSaveable { mutableStateOf(Status.ALL) }
+    var status by rememberSaveable { mutableStateOf(NotebookStatus.ALL) }
+    var order by rememberSaveable { mutableStateOf(NotebookOrder.NEWEST) }
+    var topic by rememberSaveable { mutableStateOf<String?>(null) }
+    val topics = remember(entries, subject, pendingOnly) {
+        if (pendingOnly) emptyMap() else notebookTopics(entries, subject)
+    }
+    val activeTopic = topic?.takeIf { it in topics }
+    val finding = query.isNotBlank() || subject.isNotEmpty() || activeTopic != null || status != NotebookStatus.ALL
     val selected = remember(pdfSelection, entries) {
         pdfSelection?.filter { id -> entries.any { it.id == id } }
     }
@@ -88,17 +92,13 @@ internal fun NotebookScreen(
         }
     }
     BackHandler(enabled = selected != null && onPdfSelection != null) { onPdfSelection?.invoke(null) }
-    val filtered = remember(entries, query, subject, status, pendingOnly) {
-        entries.filter { question ->
-            (subject.isEmpty() || question.subject == subject) &&
-                when (status) {
-                    Status.ALL -> !pendingOnly || !question.hasAnswer
-                    Status.INCOMPLETE -> !question.hasAnswer
-                    Status.WAITING -> question.hasAnswer && question.dueDay != null
-                    Status.LEARNED -> question.hasAnswer && question.dueDay == null
-                } && matchesSearch(question, query)
-        }
+    val filtered = remember(entries, query, subject, activeTopic, status, order, today, pendingOnly) {
+        filterNotebook(
+            entries, today, subject, activeTopic,
+            if (pendingOnly) NotebookStatus.INCOMPLETE else status, query, order,
+        )
     }
+    val grouped = remember(filtered) { filtered.groupBy(Question::subject) }
 
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -157,15 +157,42 @@ internal fun NotebookScreen(
                 shape = MaterialTheme.shapes.large,
                 modifier = Modifier.fillMaxWidth(),
             )
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SubjectFilter(subject) { subject = it }
-                if (!pendingOnly) Status.entries.forEach { item ->
-                    FilterChip(
-                        selected = status == item,
-                        onClick = { status = item },
-                        label = { Text(item.label) },
-                        modifier = Modifier.heightIn(min = 48.dp),
+            FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SubjectFilter(subject) {
+                    if (subject != it) topic = null
+                    subject = it
+                }
+                if (!pendingOnly && entries.isNotEmpty()) {
+                    NotebookMenu(
+                        "Durum", status.label, status != NotebookStatus.ALL,
+                        NotebookStatus.entries, { it.label },
+                    ) { status = it }
+                    if (topics.keys.any { it.isNotEmpty() }) {
+                        NotebookMenu(
+                            "Konu", activeTopic?.let(topics::getValue) ?: "Tüm konular", activeTopic != null,
+                            listOf(null) + topics.keys, { it?.let(topics::getValue) ?: "Tüm konular" },
+                        ) { topic = it }
+                    }
+                    NotebookMenu(
+                        "Sıralama", order.label, order != NotebookOrder.NEWEST,
+                        NotebookOrder.entries, { it.label },
+                    ) { order = it }
+                }
+            }
+            if (finding || order != NotebookOrder.NEWEST) {
+                FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        "${filtered.size} sonuç",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(vertical = 14.dp),
                     )
+                    TextButton(onClick = {
+                        query = ""
+                        subject = ""
+                        topic = null
+                        status = NotebookStatus.ALL
+                        order = NotebookOrder.NEWEST
+                    }) { Text("Filtreleri temizle") }
                 }
             }
         }
@@ -185,7 +212,6 @@ internal fun NotebookScreen(
         }
         if (filtered.isEmpty()) {
             item {
-                val finding = query.isNotBlank() || subject.isNotEmpty() || status != Status.ALL
                 EmptyPanel(
                     title = when {
                         finding -> "Soru bulunamadı"
@@ -200,7 +226,6 @@ internal fun NotebookScreen(
                 )
             }
         }
-        val grouped = filtered.groupBy(Question::subject)
         val orderedSubjects = Subject.entries.map(Subject::name) + (grouped.keys - Subject.entries.map(Subject::name).toSet())
         orderedSubjects.forEach { group ->
             val questions = grouped[group].orEmpty()
@@ -213,7 +238,8 @@ internal fun NotebookScreen(
                     ) {
                         Text(
                             Subject.labelFor(group),
-                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.titleLarge,
                             modifier = Modifier.weight(1f).semantics { heading() },
                         )
                         Text("${questions.size} soru", style = MaterialTheme.typography.labelMedium)
@@ -245,22 +271,36 @@ internal fun NotebookScreen(
 
 @Composable
 fun SubjectFilter(subject: String, onSubject: (String) -> Unit) {
+    NotebookMenu(
+        "Ders", if (subject.isEmpty()) "Tüm dersler" else Subject.labelFor(subject), subject.isNotEmpty(),
+        listOf("") + Subject.entries.map(Subject::name),
+        { if (it.isEmpty()) "Tüm dersler" else Subject.labelFor(it) },
+        onSubject,
+    )
+}
+
+@Composable
+private fun <T> NotebookMenu(
+    title: String,
+    value: String,
+    active: Boolean,
+    options: List<T>,
+    label: (T) -> String,
+    onSelect: (T) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
     Box {
         FilterChip(
-            selected = subject.isNotEmpty(),
+            selected = active,
             onClick = { open = true },
-            label = { Text(if (subject.isEmpty()) "Tüm dersler" else Subject.labelFor(subject)) },
-            modifier = Modifier.heightIn(min = 48.dp),
+            trailingIcon = { MenuChevron() },
+            label = { Text(value, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$title, $value" },
         )
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Tüm dersler") }, onClick = {
-                onSubject("")
-                open = false
-            })
-            Subject.entries.forEach { item ->
-                DropdownMenuItem(text = { Text(item.label) }, onClick = {
-                    onSubject(item.name)
+            options.forEach { item ->
+                DropdownMenuItem(text = { Text(label(item)) }, onClick = {
+                    onSelect(item)
                     open = false
                 })
             }
@@ -288,13 +328,14 @@ private fun QuestionRow(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         ListItem(
-            headlineContent = { Text(question.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            headlineContent = { Text(question.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis) },
             supportingContent = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(Modifier.padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (question.topic.isNotBlank() && question.prompt.isNotBlank()) {
                         Text(question.prompt, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
-                    Text(reviewStatus(question, today), color = MaterialTheme.colorScheme.primary)
+                    Text(reviewStatus(question, today), style = MaterialTheme.typography.labelMedium,
+                        color = if (question.hasAnswer) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary)
                 }
             },
             leadingContent = question.photoName?.let { name ->

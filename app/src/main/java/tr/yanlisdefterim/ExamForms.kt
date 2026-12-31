@@ -219,7 +219,7 @@ internal fun ExamFormPanel(
                     Modifier.widthIn(max = 640.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    Text(title, style = MaterialTheme.typography.headlineSmall)
+                    Text(title, style = MaterialTheme.typography.headlineMedium)
                     TextButton(onClick = onClose, enabled = !busy) { Text(closeLabel) }
                     content()
                 }

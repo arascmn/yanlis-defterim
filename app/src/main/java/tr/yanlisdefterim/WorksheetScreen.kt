@@ -243,7 +243,7 @@ private fun WorksheetTextPreview(questions: List<Question>, includeAnswers: Bool
         items(questions.size) { index ->
             val question = questions[index]
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("${index + 1}. Soru", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
+                Text("${index + 1}. Soru", Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                 if (question.prompt.isNotBlank()) Text(question.prompt)
                 if (question.photoName != null) Text("Bu soruda fotoğraf var.")
             }

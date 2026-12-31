@@ -125,7 +125,7 @@ internal fun YksCalculator(
                     tytEstimate == null -> Text(tytScoreMinimum)
                     estimate == null -> Text(track.minimumMessage)
                     else -> {
-                        Text(formatNet(estimate.exam), style = MaterialTheme.typography.headlineMedium)
+                        Text(formatNet(estimate.exam), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.displaySmall)
                         estimate.placement?.let { Text("Y-${track.label} yerleştirme tahmini · ${formatNet(it)}") }
                     }
                 }
