@@ -1,5 +1,6 @@
 package tr.yanlisdefterim
 
+import android.os.StatFs
 import androidx.room.withTransaction
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -119,7 +120,8 @@ class NotebookBackup(
         try {
             openSource().use { input ->
                 temporary.outputStream().buffered().use { output ->
-                    input.copyWithLimit(output, cacheDir.usableSpace) { job.ensureActive() }
+                    val available = StatFs(cacheDir.path).availableBytes
+                    input.copyWithLimit(output, available) { job.ensureActive() }
                 }
             }
             val archive = readArchive(temporary)

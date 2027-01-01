@@ -43,9 +43,10 @@ class NotebookRulesTest {
     @Test
     fun searchMatchesTurkishDottedAndDotlessIInTopicTextAndSource() {
         val question = question(1, localDay)
-        assertTrue(matchesSearch(question, "ışık İSTANBUL SINAV"))
-        assertTrue(matchesSearch(question, "IŞIK"))
-        assertFalse(matchesSearch(question, "cevap-gizli"))
+        assertTrue(NotebookSearch("ışık İSTANBUL SINAV").matches(question))
+        assertTrue(NotebookSearch("IŞIK").matches(question))
+        assertTrue(NotebookSearch("  SINAV\tışık   İSTANBUL\n").matches(question))
+        assertFalse(NotebookSearch("cevap-gizli").matches(question))
     }
 
     @Test
@@ -103,7 +104,27 @@ class NotebookRulesTest {
         assertEquals(1, topics.single { it.label == "Geometri" }.unanswered)
         assertEquals(listOf(1L, 3L, 2L), mixedPractice(topics).map(Question::id))
         assertTrue(mixedPractice(topics.take(1)).isEmpty())
+        assertEquals(listOf(1L, 3L), mixedPractice(topics, 2).map(Question::id))
+        assertTrue(mixedPractice(topics, 0).isEmpty())
         assertEquals(1, laterSuccessesThisWeek(reviews, localDay))
+    }
+
+    @Test
+    fun weeklySuccessRequiresAnEarlierDayAndCountsEachCardOnceInAnyOrder() {
+        val events = listOf(
+            ReviewEvent("a", 1, localDay - 6, ReviewResult.SOLVED.name),
+            ReviewEvent("b", 1, localDay - 40, ReviewResult.AGAIN.name),
+            ReviewEvent("c", 1, localDay - 7, ReviewResult.AGAIN.name),
+            ReviewEvent("d", 2, localDay, ReviewResult.AGAIN.name),
+            ReviewEvent("e", 2, localDay, ReviewResult.SOLVED.name),
+            ReviewEvent("f", 2, localDay + 1, ReviewResult.SOLVED.name),
+            ReviewEvent("g", 3, localDay - 7, ReviewResult.SOLVED.name),
+            ReviewEvent("h", 3, localDay - 8, ReviewResult.AGAIN.name),
+            ReviewEvent("i", 4, localDay, ReviewResult.SOLVED.name),
+            ReviewEvent("j", 4, localDay - 1, ReviewResult.SOLVED.name),
+        )
+        assertEquals(2, laterSuccessesThisWeek(events, localDay))
+        assertEquals(2, laterSuccessesThisWeek(events.reversed(), localDay))
     }
 
     @Test

@@ -54,7 +54,7 @@ APK ve yedekleme
 Geliştirme
 ----------
 
-Kotlin, Jetpack Compose, Material 3, CameraX ve Room. Derleme için JDK 17 ve Android SDK 36 gerekir.
+Kotlin, Jetpack Compose, Material 3, CameraX ve Room. Derleme için JDK 17 ve Android SDK 37 gerekir.
 
 .. code-block:: sh
 

@@ -69,8 +69,8 @@ fun StudyScreen(
     }
     var showTeacherList by rememberSaveable { mutableStateOf(false) }
     var teacherPreview by rememberSaveable { mutableStateOf<String?>(null) }
-    var noteIds by rememberSaveable { mutableStateOf(arrayListOf<Long>()) }
-    var mixedTopics by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
+    var noteIds by rememberSaveable { mutableStateOf<List<Long>>(emptyList()) }
+    var mixedTopics by rememberSaveable { mutableStateOf<List<String>>(emptyList()) }
     val context = LocalContext.current
     val coachSettings = remember(context) { context.getSharedPreferences("study-coach", Context.MODE_PRIVATE) }
     var subject by remember(coachSettings) {
@@ -171,9 +171,9 @@ fun StudyScreen(
                             FilterChip(
                                 selected = topic.key in mixedTopics,
                                 onClick = {
-                                    mixedTopics = ArrayList(
-                                        if (topic.key in mixedTopics) mixedTopics - topic.key else mixedTopics + topic.key,
-                                    )
+                                    mixedTopics = if (topic.key in mixedTopics) {
+                                        mixedTopics - topic.key
+                                    } else mixedTopics + topic.key
                                 },
                                 label = { Text(topic.label) },
                                 modifier = Modifier.heightIn(min = 48.dp),
@@ -204,7 +204,7 @@ fun StudyScreen(
         if (askTeacher.isNotEmpty()) {
             item {
                 TextButton(onClick = {
-                    noteIds = arrayListOf()
+                    noteIds = emptyList()
                     teacherPreview = null
                     showTeacherList = true
                 }) {
@@ -253,7 +253,7 @@ fun StudyScreen(
                                     value = card.id in noteIds,
                                     role = Role.Checkbox,
                                     onValueChange = { include ->
-                                        noteIds = ArrayList(if (include) noteIds + card.id else noteIds - card.id)
+                                        noteIds = if (include) noteIds + card.id else noteIds - card.id
                                     },
                                 ),
                                 verticalAlignment = Alignment.CenterVertically,

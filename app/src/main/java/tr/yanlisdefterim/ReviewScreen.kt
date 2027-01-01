@@ -27,8 +27,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -129,10 +130,14 @@ fun ReviewScreen(
     var completedSubject by rememberSaveable { mutableStateOf("") }
     var completedQuery by rememberSaveable { mutableStateOf("") }
     var subject by rememberSaveable { mutableStateOf("") }
-    val due = dueQuestions(entries, today).filter { subject.isEmpty() || it.subject == subject }
-    val eligible = if (run?.practice == true) entries.filter(Question::hasAnswer) else dueQuestions(entries, today)
-    val byId = eligible.associateBy(Question::id)
-    val remaining = run?.takeUnless(ReviewRun::ended)?.remaining.orEmpty().mapNotNull(byId::get)
+    val remaining = remember(entries, run, today) {
+        if (run == null || run.ended || run.remaining.isEmpty()) emptyList() else {
+            val ids = run.remaining.toHashSet()
+            val byId = entries.asSequence().filter { it.id in ids && it.hasAnswer && (run.practice || it.isDue(today)) }
+                .associateBy(Question::id)
+            run.remaining.mapNotNull(byId::get)
+        }
+    }
     val question = remaining.firstOrNull()
     if (question != null && run != null) {
         key(question.id, question.prompt, question.photoName, question.correctAnswer) {
@@ -163,13 +168,16 @@ fun ReviewScreen(
             }
             if (showCompleted) {
                 CompletedReviewList(
-                    completedReviews(entries, reviews, today), busy,
+                    remember(entries, reviews, today) { completedReviews(entries, reviews, today) }, busy,
                     completedSubject, { completedSubject = it }, completedQuery, { completedQuery = it },
                 ) { cards ->
                     showCompleted = false
                     onRetry(cards)
                 }
             } else {
+                val due = remember(entries, today, subject) {
+                    dueQuestions(if (subject.isEmpty()) entries else entries.filter { it.subject == subject }, today)
+                }
                 ReviewQueue(
                     due, subject, { subject = it }, run, busy, error, canUndo,
                     onStart, onUndo, onExit, onReset, onRetry, onAdd, entries, onOpenCoach,
@@ -309,7 +317,10 @@ private fun CompletedReviewList(
     onQuery: (String) -> Unit,
     onPractice: (List<Question>) -> Unit,
 ) {
-    val matching = cards.filter { (subject.isEmpty() || it.subject == subject) && matchesSearch(it, query) }
+    val matching = remember(cards, subject, query) {
+        val search = NotebookSearch(query)
+        cards.filter { (subject.isEmpty() || it.subject == subject) && search.matches(it) }
+    }
     LazyColumn(
         Modifier.fillMaxSize().padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

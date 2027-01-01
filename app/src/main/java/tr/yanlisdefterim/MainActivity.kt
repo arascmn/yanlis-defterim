@@ -463,7 +463,7 @@ private fun NotebookApp(
                         busy = reviewBusy,
                         error = reviewError,
                         canUndo = lastReview != null ||
-                            (reviewRun?.practice == true && reviewRun?.lastRatedId != null),
+                            (reviewRun?.practice == true && reviewRun.lastRatedId != null),
                         onStart = { cards, length -> startReview(cards, length) },
                         onRate = { question, result, correction ->
                             val run = reviewRun

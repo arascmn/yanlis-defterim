@@ -73,7 +73,6 @@ class BackupModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         clearPreview()
-        super.onCleared()
     }
 
     private fun clearPreview() {

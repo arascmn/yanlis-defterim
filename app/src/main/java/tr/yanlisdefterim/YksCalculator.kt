@@ -38,8 +38,8 @@ internal fun YksCalculator(
     onSave: (ExamResult) -> Unit,
 ) {
     var track by rememberSaveable { mutableStateOf(initialTrack) }
-    var correct by rememberSaveable { mutableStateOf(ArrayList(List(YksSubject.entries.size) { "" })) }
-    var wrong by rememberSaveable { mutableStateOf(ArrayList(List(YksSubject.entries.size) { "" })) }
+    var correct by rememberSaveable { mutableStateOf<List<String>>(List(YksSubject.entries.size) { "" }) }
+    var wrong by rememberSaveable { mutableStateOf<List<String>>(List(YksSubject.entries.size) { "" }) }
     var gradeText by rememberSaveable { mutableStateOf("") }
     var reducedObp by rememberSaveable { mutableStateOf(false) }
     val tests = track.allTests

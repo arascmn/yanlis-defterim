@@ -2,6 +2,7 @@ package tr.yanlisdefterim
 
 import android.app.Application
 import android.content.Context
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.room.ColumnInfo
 import androidx.room.Dao
@@ -10,21 +11,15 @@ import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.Insert
-import androidx.room.Upsert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.Update
-import androidx.room.withTransaction
+import androidx.room.Upsert
 import androidx.room.migration.Migration
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
@@ -32,6 +27,12 @@ import java.time.Clock
 import java.time.LocalDate
 import java.util.Locale
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
 
 enum class Subject(val label: String) {
     TURKCE("Türkçe"),
@@ -356,17 +357,32 @@ private val turkish = Locale.forLanguageTag("tr-TR")
 
 fun searchKey(value: String): String = value.trim().lowercase(turkish).replace('ı', 'i')
 
-fun matchesSearch(question: Question, query: String): Boolean {
-    val fields = listOf(question.prompt, question.topic, question.source, Subject.labelFor(question.subject)).map(::searchKey)
-    return searchKey(query).split(Regex("\\s+")).all { term -> fields.any { term in it } }
+private val wordBreak = Regex("""\s+""")
+
+internal class NotebookSearch(query: String) {
+    private val terms = if (query.isBlank()) emptyList() else searchKey(query).split(wordBreak)
+
+    fun matches(question: Question): Boolean {
+        if (terms.isEmpty()) return true
+        val prompt = searchKey(question.prompt)
+        val topic = searchKey(question.topic)
+        val source = searchKey(question.source)
+        val subject = searchKey(Subject.labelFor(question.subject))
+        return terms.all { it in prompt || it in topic || it in source || it in subject }
+    }
 }
 
 internal fun nextPendingQuestionId(entries: List<Question>, currentId: Long?, subject: String, query: String): Long? {
     val currentSubject = entries.firstOrNull { it.id == currentId }?.subject
-    val remaining = entries.filter {
-        it.id != currentId && !it.hasAnswer && (subject.isEmpty() || it.subject == subject) && matchesSearch(it, query)
+    val search = NotebookSearch(query)
+    var first: Long? = null
+    for (card in entries) {
+        if (card.id == currentId || card.hasAnswer || (subject.isNotEmpty() && card.subject != subject)) continue
+        if (!search.matches(card)) continue
+        if (currentSubject == null || card.subject == currentSubject) return card.id
+        if (first == null) first = card.id
     }
-    return (remaining.firstOrNull { it.subject == currentSubject } ?: remaining.firstOrNull())?.id
+    return first
 }
 
 data class SaveReceipt(val saves: Long)
@@ -395,7 +411,7 @@ class Notebook(
             UUID.nameUUIDFromBytes(it.toByteArray(Charsets.UTF_8)).toString().replace("-", "")
         }
         if (captureKey != null && dao.findByBackupKey(captureKey) != null) {
-            draft.stagedPhoto?.let(photos::discard)
+            photos.discard(draft.stagedPhoto)
             photos.clearDraft()
             return@withContext null
         }
@@ -420,10 +436,10 @@ class Notebook(
                     photoName = photo,
                     dueDay = when {
                         answer.isEmpty() -> null
-                        existingAnswer -> existing?.dueDay
+                        existingAnswer -> existing.dueDay
                         else -> rules.today()
                     },
-                    streak = if (answer.isNotEmpty() && existingAnswer) existing?.streak ?: 0 else 0,
+                    streak = if (answer.isNotEmpty() && existingAnswer) existing.streak else 0,
                     backupKey = existing?.backupKey ?: captureKey ?: newBackupKey(),
                     hint = draft.hint.trim(),
                     explanation = draft.explanation.trim(),
@@ -551,10 +567,10 @@ class QuestionPhotos(context: Context) {
             .put("prompt", draft.prompt).put("answer", draft.correctAnswer).put("original", draft.originalAnswer)
             .put("source", draft.source).put("reason", draft.reason).put("hint", draft.hint)
             .put("explanation", draft.explanation).put("nextStep", draft.nextStep).put("mistakeType", draft.mistakeType)
-        draftPreferences.edit().putString("draft", value.toString()).apply()
+        draftPreferences.edit { putString("draft", value.toString()) }
     }
 
-    fun clearDraft() = draftPreferences.edit().remove("draft").apply()
+    fun clearDraft() = draftPreferences.edit { remove("draft") }
 
     fun saved(name: String) = File(savedDir, name)
     fun staged(name: String): File {

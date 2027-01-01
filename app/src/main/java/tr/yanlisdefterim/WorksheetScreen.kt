@@ -46,14 +46,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.createBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.compose.viewModel
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
@@ -266,7 +267,7 @@ private fun WorksheetPage(file: File, index: Int, count: Int) {
                     renderer.openPage(index).use { pdfPage ->
                         val width = 1000
                         val height = (width.toFloat() * pdfPage.height / pdfPage.width).toInt()
-                        Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+                        createBitmap(width, height).apply {
                             eraseColor(Color.WHITE)
                             pdfPage.render(this, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         }

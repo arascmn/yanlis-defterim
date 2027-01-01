@@ -5,7 +5,6 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
-import android.media.ExifInterface
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
@@ -28,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -50,10 +50,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal fun decodePhoto(
     file: File,
@@ -61,7 +62,7 @@ internal fun decodePhoto(
     software: Boolean = false,
     maxSourcePixels: Long = Long.MAX_VALUE,
 ): Bitmap? {
-    if (!file.isFile) return null
+    if (maxEdge < 1 || !file.isFile) return null
     return try {
         if (Build.VERSION.SDK_INT >= 28) {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, info, _ ->
@@ -92,7 +93,7 @@ private fun decodeLegacyPhoto(file: File, maxEdge: Int, maxSourcePixels: Long): 
     if (bounds.outWidth.toLong() * bounds.outHeight > maxSourcePixels) return null
 
     var sample = 1
-    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > maxEdge * 2) sample *= 2
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample >= maxEdge * 2L) sample *= 2
     val options = BitmapFactory.Options().apply { inSampleSize = sample }
     val bitmap = BitmapFactory.decodeFile(file.path, options) ?: return null
     val orientation = try {
@@ -120,7 +121,9 @@ private fun decodeLegacyPhoto(file: File, maxEdge: Int, maxSourcePixels: Long): 
         ExifInterface.ORIENTATION_ROTATE_270 -> transform.setRotate(-90f)
     }
     return if (transform.isIdentity) bitmap else {
-        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true)
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, transform, true).also {
+            if (it !== bitmap) bitmap.recycle()
+        }
     }
 }
 
@@ -128,14 +131,16 @@ internal data class Preview(val loaded: Boolean = false, val bitmap: Bitmap? = n
 
 @Composable
 internal fun loadPreview(file: File, maxEdge: Int): Preview =
-    produceState(Preview(), file, maxEdge) {
-        value = Preview(loaded = true, bitmap = withContext(Dispatchers.IO) {
-            decodePhoto(file, maxEdge)
-        })
-    }.value
+    key(file, maxEdge) {
+        produceState(Preview()) {
+            value = Preview(loaded = true, bitmap = withContext(Dispatchers.IO) {
+                decodePhoto(file, maxEdge)
+            })
+        }.value
+    }
 
 @Composable
-fun QuestionPhoto(file: File, thumbnail: Boolean = false, modifier: Modifier = Modifier) {
+fun QuestionPhoto(file: File, modifier: Modifier = Modifier, thumbnail: Boolean = false) {
     var expanded by rememberSaveable(file) { mutableStateOf(false) }
     val preview = loadPreview(file, if (thumbnail) 180 else 1200)
     val bitmap = preview.bitmap

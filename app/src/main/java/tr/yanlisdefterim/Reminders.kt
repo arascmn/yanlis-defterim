@@ -17,8 +17,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -51,8 +52,8 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.time.Duration
 import java.time.LocalTime
-import java.time.format.DateTimeFormatter
 import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 private const val CHANNEL = "daily_review"
@@ -72,7 +73,7 @@ private class ReviewReminders(private val context: Context) {
 
     fun changeTime(value: LocalTime) {
         if (value == time) return
-        prefs.edit().putLong("time", value.toSecondOfDay().toLong()).apply()
+        prefs.edit { putLong("time", value.toSecondOfDay().toLong()) }
         if (enabled) schedule(ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE)
     }
 
@@ -100,7 +101,7 @@ private class ReviewReminders(private val context: Context) {
     }
 
     fun setEnabled(value: Boolean) {
-        prefs.edit().putBoolean("enabled", value).apply()
+        prefs.edit { putBoolean("enabled", value) }
         if (value) {
             schedule(ExistingPeriodicWorkPolicy.KEEP)
         } else {

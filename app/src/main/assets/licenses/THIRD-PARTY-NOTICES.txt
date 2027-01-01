@@ -23,6 +23,9 @@ Source: https://github.com/jspecify/jspecify
 
 See Apache-2.0.txt for the full license text.
 
+Public Sans is distributed under the SIL Open Font License, version 1.1.
+See Public-Sans-OFL.txt for attribution and license terms.
+
 Android core library desugaring
 ------------------------------
 com.android.tools:desugar_jdk_libs:2.1.5 — GPL-2.0 with the Classpath Exception.
@@ -36,9 +39,9 @@ Binary APK distribution should also make this source archive available alongside
 
 Resolved release runtime artifacts (group:artifact:version)
 -----------------------------------------------------------
-androidx.activity:activity-compose:1.12.4
-androidx.activity:activity-ktx:1.12.4
-androidx.activity:activity:1.12.4
+androidx.activity:activity-compose:1.13.1
+androidx.activity:activity-ktx:1.13.1
+androidx.activity:activity:1.13.1
 androidx.annotation:annotation-experimental:1.5.0
 androidx.annotation:annotation-jvm:1.9.1
 androidx.appcompat:appcompat-resources:1.1.0
@@ -73,9 +76,9 @@ androidx.compose.ui:ui-unit-android:1.11.2
 androidx.compose.ui:ui-util-android:1.11.2
 androidx.concurrent:concurrent-futures-ktx:1.1.0
 androidx.concurrent:concurrent-futures:1.1.0
-androidx.core:core-ktx:1.16.0
+androidx.core:core-ktx:1.18.0
 androidx.core:core-viewtree:1.0.0
-androidx.core:core:1.16.0
+androidx.core:core:1.18.0
 androidx.cursoradapter:cursoradapter:1.0.0
 androidx.customview:customview-poolingcontainer:1.0.0
 androidx.customview:customview:1.0.0
@@ -88,32 +91,32 @@ androidx.fragment:fragment:1.1.0
 androidx.graphics:graphics-path:1.0.1
 androidx.interpolator:interpolator:1.0.0
 androidx.legacy:legacy-support-core-utils:1.0.0
-androidx.lifecycle:lifecycle-common-java8:2.10.0
-androidx.lifecycle:lifecycle-common-jvm:2.10.0
-androidx.lifecycle:lifecycle-livedata-core-ktx:2.10.0
-androidx.lifecycle:lifecycle-livedata-core:2.10.0
-androidx.lifecycle:lifecycle-livedata:2.10.0
-androidx.lifecycle:lifecycle-process:2.10.0
-androidx.lifecycle:lifecycle-runtime-android:2.10.0
-androidx.lifecycle:lifecycle-runtime-compose-android:2.10.0
-androidx.lifecycle:lifecycle-runtime-ktx-android:2.10.0
-androidx.lifecycle:lifecycle-service:2.10.0
-androidx.lifecycle:lifecycle-viewmodel-android:2.10.0
-androidx.lifecycle:lifecycle-viewmodel-compose-android:2.10.0
-androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0
-androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.10.0
-androidx.lifecycle:lifecycle-viewmodel:2.10.0
+androidx.lifecycle:lifecycle-common-java8:2.11.1
+androidx.lifecycle:lifecycle-common-jvm:2.11.1
+androidx.lifecycle:lifecycle-livedata-core-ktx:2.11.1
+androidx.lifecycle:lifecycle-livedata-core:2.11.1
+androidx.lifecycle:lifecycle-livedata:2.11.1
+androidx.lifecycle:lifecycle-process:2.11.1
+androidx.lifecycle:lifecycle-runtime-android:2.11.1
+androidx.lifecycle:lifecycle-runtime-compose-android:2.11.1
+androidx.lifecycle:lifecycle-runtime-ktx-android:2.11.1
+androidx.lifecycle:lifecycle-service:2.11.1
+androidx.lifecycle:lifecycle-viewmodel-android:2.11.1
+androidx.lifecycle:lifecycle-viewmodel-compose-android:2.11.1
+androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1
+androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.1
+androidx.lifecycle:lifecycle-viewmodel:2.11.1
 androidx.loader:loader:1.0.0
 androidx.localbroadcastmanager:localbroadcastmanager:1.0.0
 androidx.navigation:navigation-common-android:2.9.8
 androidx.navigation:navigation-compose-android:2.9.8
 androidx.navigation:navigation-runtime-android:2.9.8
-androidx.navigationevent:navigationevent-android:1.0.2
-androidx.navigationevent:navigationevent-compose-android:1.0.2
+androidx.navigationevent:navigationevent-android:1.0.0
+androidx.navigationevent:navigationevent-compose-android:1.0.0
 androidx.print:print:1.0.0
 androidx.profileinstaller:profileinstaller:1.4.0
-androidx.room:room-common-jvm:2.8.4
-androidx.room:room-runtime-android:2.8.4
+androidx.room:room-common-jvm:2.8.5
+androidx.room:room-runtime-android:2.8.5
 androidx.savedstate:savedstate-android:1.4.0
 androidx.savedstate:savedstate-compose-android:1.4.0
 androidx.savedstate:savedstate-ktx:1.4.0
@@ -132,7 +135,7 @@ androidx.window:window:1.5.0
 androidx.work:work-runtime:2.11.1
 com.google.auto.value:auto-value-annotations:1.6.3
 com.google.guava:listenablefuture:1.0
-org.jetbrains.kotlin:kotlin-stdlib:2.2.10
+org.jetbrains.kotlin:kotlin-stdlib:2.4.21
 org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0
 org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0
 org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3

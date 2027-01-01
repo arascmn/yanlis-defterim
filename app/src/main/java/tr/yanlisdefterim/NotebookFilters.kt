@@ -19,18 +19,10 @@ internal enum class NotebookStatus(val label: String) {
     }
 }
 
-internal enum class NotebookOrder(val label: String) {
-    NEWEST("En yeni"),
-    OLDEST("En eski"),
-    REVIEW("Tekrar tarihi");
-
-    fun sort(questions: List<Question>): List<Question> = when (this) {
-        NEWEST -> questions.sortedByDescending(Question::id)
-        OLDEST -> questions.sortedBy(Question::id)
-        REVIEW -> questions.sortedWith(
-            compareBy<Question> { it.dueDay ?: Long.MAX_VALUE }.thenBy(Question::id),
-        )
-    }
+internal enum class NotebookOrder(val label: String, val comparator: Comparator<Question>) {
+    NEWEST("En yeni", compareByDescending(Question::id)),
+    OLDEST("En eski", compareBy(Question::id)),
+    REVIEW("Tekrar tarihi", compareBy<Question> { it.dueDay ?: Long.MAX_VALUE }.thenBy(Question::id)),
 }
 
 // Null means all topics. An empty key deliberately selects entries without a topic.
@@ -52,9 +44,13 @@ internal fun filterNotebook(
     status: NotebookStatus,
     query: String,
     order: NotebookOrder,
-): List<Question> = order.sort(entries.filter { question ->
-    (subject.isEmpty() || question.subject == subject) &&
-        (topicKey == null || searchKey(question.topic) == topicKey) &&
-        status.matches(question, today) &&
-        (query.isBlank() || matchesSearch(question, query))
-})
+): List<Question> {
+    val search = NotebookSearch(query)
+    val matches = entries.filterTo(ArrayList()) { question ->
+        (subject.isEmpty() || question.subject == subject) &&
+            (topicKey == null || searchKey(question.topic) == topicKey) &&
+            status.matches(question, today) && search.matches(question)
+    }
+    matches.sortWith(order.comparator)
+    return matches
+}

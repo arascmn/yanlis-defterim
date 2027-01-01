@@ -23,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -59,13 +60,13 @@ internal fun ExamResultForm(
     var showReportedScore by rememberSaveable { mutableStateOf(existing?.score != null) }
     val score = parseExamScore(scoreText)
     val invalidScore = scoreText.isNotBlank() && score == null
-    var day by rememberSaveable { mutableStateOf(existing?.day ?: today) }
-    var correct by rememberSaveable { mutableStateOf(ArrayList(template.sections.indices.map {
+    var day by rememberSaveable { mutableLongStateOf(existing?.day ?: today) }
+    var correct by rememberSaveable { mutableStateOf<List<String>>(template.sections.indices.map {
         existing?.answers?.get(it)?.correct?.toString().orEmpty()
-    })) }
-    var wrong by rememberSaveable { mutableStateOf(ArrayList(template.sections.indices.map {
+    }) }
+    var wrong by rememberSaveable { mutableStateOf<List<String>>(template.sections.indices.map {
         existing?.answers?.get(it)?.wrong?.toString().orEmpty()
-    })) }
+    }) }
     val answers = template.sections.indices.map { index ->
         ExamAnswers(correct[index].toIntOrNull() ?: 0, wrong[index].toIntOrNull() ?: 0)
     }
@@ -148,8 +149,8 @@ internal fun ExamTemplateForm(
 ) {
     var title by rememberSaveable { mutableStateOf("") }
     var divisor by rememberSaveable { mutableStateOf("4") }
-    var names by rememberSaveable { mutableStateOf(arrayListOf("")) }
-    var sizes by rememberSaveable { mutableStateOf(arrayListOf("")) }
+    var names by rememberSaveable { mutableStateOf<List<String>>(listOf("")) }
+    var sizes by rememberSaveable { mutableStateOf<List<String>>(listOf("")) }
     val sections = names.zip(sizes) { name, size -> ExamSection(name.trim(), size.toIntOrNull() ?: 0) }
     val duplicates = sections.filter { it.name.isNotBlank() }.distinctBy { searchKey(it.name) }.size <
         sections.count { it.name.isNotBlank() }
@@ -178,15 +179,15 @@ internal fun ExamTemplateForm(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(
                 onClick = {
-                    names = ArrayList(names + "")
-                    sizes = ArrayList(sizes + "")
+                    names = names + ""
+                    sizes = sizes + ""
                 },
                 enabled = !busy && names.size < 16,
             ) { Text("Bölüm ekle") }
             if (names.size > 1) TextButton(
                 onClick = {
-                    names = ArrayList(names.dropLast(1))
-                    sizes = ArrayList(sizes.dropLast(1))
+                    names = names.dropLast(1)
+                    sizes = sizes.dropLast(1)
                 },
                 enabled = !busy,
             ) { Text("Son bölümü kaldır") }

@@ -35,10 +35,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.edit
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
-import java.time.LocalDate
 
 @Composable
 internal fun ExamScreen(
@@ -65,7 +66,7 @@ internal fun ExamScreen(
     var selected by rememberSaveable { mutableStateOf(preferences.getString("template", "lgs") ?: "lgs") }
     fun select(id: String) {
         selected = id
-        preferences.edit().putString("template", id).apply()
+        preferences.edit { putString("template", id) }
     }
     var showYks by rememberSaveable { mutableStateOf(false) }
     var showAverages by rememberSaveable { mutableStateOf(false) }

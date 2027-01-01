@@ -50,25 +50,49 @@ internal fun topicProgress(cards: List<Question>, misses: Map<Long, Int>, today:
         .thenBy { searchKey(it.label) })
 
 internal fun mixedPractice(topics: List<TopicProgress>, limit: Int = 10): List<Question> {
-    val groups = topics.map { it.cards.filter(Question::hasAnswer).toMutableList() }
-        .filter { it.isNotEmpty() }
+    if (limit <= 0) return emptyList()
+    val groups = topics.map { it.cards.filter(Question::hasAnswer) }.filter { it.isNotEmpty() }
     if (groups.size < 2) return emptyList()
+    val positions = IntArray(groups.size)
     var previous = -1
     return buildList {
         repeat(limit) {
-            val available = groups.indices.filter { groups[it].isNotEmpty() }
-            val next = available.filter { it != previous }.maxByOrNull { groups[it].size }
-                ?: available.firstOrNull() ?: return@buildList
-            add(groups[next].removeAt(0))
+            var next = -1
+            var largest = 0
+            for (index in groups.indices) {
+                val remaining = groups[index].size - positions[index]
+                if (index != previous && remaining > largest) {
+                    next = index
+                    largest = remaining
+                }
+            }
+            if (next == -1) {
+                if (previous < 0 || positions[previous] == groups[previous].size) return@buildList
+                next = previous
+            }
+            add(groups[next][positions[next]++])
             previous = next
         }
     }
 }
 
-internal fun laterSuccessesThisWeek(reviews: List<ReviewEvent>, today: Long): Int =
-    reviews.groupBy(ReviewEvent::questionId).count { (_, attempts) ->
-        val firstDay = attempts.minOf(ReviewEvent::day)
-        attempts.any {
-            it.result == ReviewResult.SOLVED.name && it.day > firstDay && it.day in (today - 6)..today
+internal fun laterSuccessesThisWeek(reviews: List<ReviewEvent>, today: Long): Int {
+    val window = (today - 6)..today
+    val solvedDays = mutableMapOf<Long, Long>()
+    for (review in reviews) {
+        if (review.day in window && review.result == ReviewResult.SOLVED.name) {
+            solvedDays[review.questionId] = maxOf(solvedDays[review.questionId] ?: Long.MIN_VALUE, review.day)
         }
     }
+    // Imported attempts can arrive out of order. Count each card once, on a different day.
+    var count = 0
+    for (review in reviews) {
+        if (solvedDays.isEmpty()) break
+        val solvedDay = solvedDays[review.questionId] ?: continue
+        if (review.day < solvedDay) {
+            solvedDays.remove(review.questionId)
+            count++
+        }
+    }
+    return count
+}

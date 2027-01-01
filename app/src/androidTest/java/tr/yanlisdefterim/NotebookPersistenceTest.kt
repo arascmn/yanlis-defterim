@@ -87,6 +87,31 @@ class NotebookPersistenceTest {
     }
 
     @Test
+    fun clearingAndRestoringAnAnswerResetsOnlyTheSchedule() = runBlocking {
+        val initial = draft().copy(prompt = "7 + 2", correctAnswer = "9")
+        notebook.save(null, initial)
+        val question = notebook.questions.first().single()
+        assertTrue(notebook.review(question, ReviewResult.SOLVED))
+
+        notebook.save(question.id, initial.copy(topic = "Toplama"))
+        val edited = requireNotNull(notebook.find(question.id))
+        assertEquals(1, edited.streak)
+        assertEquals(rules.today() + 3, edited.dueDay)
+
+        notebook.save(question.id, initial.copy(correctAnswer = "  "))
+        val unanswered = requireNotNull(notebook.find(question.id))
+        assertFalse(unanswered.hasAnswer)
+        assertEquals(null, unanswered.dueDay)
+        assertEquals(0, unanswered.streak)
+        assertEquals(0, notebook.countDue())
+
+        notebook.save(question.id, initial)
+        assertEquals(1, notebook.countDue())
+        assertEquals(rules.today(), notebook.find(question.id)?.dueDay)
+        assertEquals(1, notebook.reviews.first().size)
+    }
+
+    @Test
     fun concurrentEditAndReviewBothPersist() = runBlocking {
         notebook.save(null, draft().copy(prompt = "7 + 2"))
         val question = notebook.questions.first().single()
